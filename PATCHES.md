@@ -24,11 +24,10 @@ an existing method; read those in the bump diff.
 
 ## Known gaps
 
-- **No deploy yet.** CI builds the image but doesn't push it, and nothing deploys
-  it. The box still builds from its own checkout (`buoy/mqtt-auth-and-expose`
-  @ `02e9865`, clean tree; verified 2026-12-04, same as 2026-06-30). Prod isn't tied to this pin until the deploy slice
-  lands. That slice means: push to private ghcr, rehearse on the box against
-  last night's dump, cut over, then `post-deploy-check`.
+- **Built, not deployed.** A merge to `packaging` pushes the tested image to
+  ghcr (README, Deploying). The box still runs its own build from the old fork
+  checkout (`buoy/mqtt-auth-and-expose` @ `02e9865`), so prod isn't tied to
+  this pin until a cutover. The cutover is a rehearsed human step.
 - **This pin is a big engine jump.** Prod runs ChirpStack **4.11.0**, rest-api
   4.14.1 and gateway-bridge 4.0.11 (verified 2026-12-04; containers up about
   7 months, the console 5). This upstream pins **4.18.0** throughout, with

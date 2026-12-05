@@ -13,6 +13,7 @@ echo "== box config"
 # python:3.12 for tomllib (macOS's stock python3 is 3.9).
 docker run --rm -v "$root":/w:ro -e SRC=/w/build/src python:3.12-slim \
   python3 /w/ci/test_box_config.py -v
+docker run --rm -v "$root":/w:ro python:3.12-slim python3 /w/ci/test_box_config_diff.py
 
 echo "== upstream guards: background jobs and ChirpStack delete paths"
 docker run --rm -v "$root":/w:ro -e SRC=/w/build/src python:3.12-slim \
@@ -24,13 +25,17 @@ docker run --rm -v "$src":/src -w /src -v hcc-gradle-cache:/root/.gradle \
   eclipse-temurin:21-jdk ./gradlew --no-daemon -q build
 
 echo "== front: nuxt generate"
-# npm install, not npm ci: upstream's lockfile has optional-dep drift npm ci rejects.
-docker run --rm -v "$src/nuxt/console":/app -w /app -v hcc-npm-cache:/root/.npm \
-  -e API_HOST=https://console.invalid -e CHIRPSTACK_HOST=https://console.invalid \
-  node:22 sh -c 'npm install --no-audit --no-fund --loglevel=error &&
-    { npm run generate >/tmp/generate.log 2>&1 || { tail -40 /tmp/generate.log; exit 1; }; }'
-test -f "$src/nuxt/console/dist/200.html"
+"$root/ci/build-front.sh"
 
 echo "== console image"
-docker build -q -t hcc-console:ci "$src" >/dev/null
+# shellcheck source=../UPSTREAM
+. "$root/UPSTREAM"
+docker build -q -t hcc-console:ci \
+  --label org.opencontainers.image.source=https://github.com/buoy-fish/helium-chirpstack-community \
+  --label org.opencontainers.image.revision="$(git -C "$root" rev-parse HEAD)" \
+  --label fish.buoy.upstream="$UPSTREAM_REPO@$UPSTREAM_REF" \
+  --label org.opencontainers.image.description="disk91 helium-chirpstack-community console, plus buoy-fish patches/" \
+  --label org.opencontainers.image.title=hcc-console \
+  --label org.opencontainers.image.version= \
+  "$src" >/dev/null
 docker image inspect hcc-console:ci --format 'built {{.Id}}'
