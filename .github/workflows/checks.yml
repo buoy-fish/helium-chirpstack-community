@@ -20,8 +20,11 @@ on:
 permissions:
   contents: read
 
+# Publishes (push) have their own group and are never cancelled, so a manual
+# run on packaging can't kill one. A later push replaces a still-pending one:
+# the newest packaging commit always gets its image.
 concurrency:
-  group: checks-${{ github.ref }}
+  group: checks-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name != 'push' }}
 
 jobs:

@@ -72,12 +72,25 @@ class MaskTest(unittest.TestCase):
         out = self.m.line('servers=["tcp://x"]  # c0ffee1234567890deadbeef1234567890abcdef0011')
         self.assertNotIn("c0ffee", out)
 
+    def test_more_secret_shapes_are_masked(self):
+        for line, secret in [
+            ("export HELIUM_DB_PASSWORD=Hunter2pw", "Hunter2pw"),
+            ("      -e POSTGRES_PASSWORD=Hunter2pw", "Hunter2pw"),
+            ('servers=["redis://:Hunter2pw@redis/"]', "Hunter2pw"),
+            ("helium.stripe.key.private=sk_live_abc123", "sk_live_abc123"),
+            ("passphrase=Hunter2pw", "Hunter2pw"),
+        ]:
+            self.assertNotIn(secret, self.m.line(line), line)
+
+    def test_masking_keeps_closing_quotes_and_trailing_comments(self):
+        self.assertRegex(self.m.line('secret="abc"  # rotated'), r'^secret="<<m:[0-9a-f]{6}>>"  # rotated$')
+
     def test_ordinary_config_is_left_readable(self):
         for line in ['server="tcp://mosquitto:1883"', "image: chirpstack/chirpstack:4.18.0",
                      'enabled_regions=["us915_1"]', "helium.user.purge.enable=false",
                      "      - /helium/configuration/chirpstack:/etc/chirpstack",
                      "force_gws_private=false", "helium.grpc.private.keyfile.path=/etc/helium/pkey.bin",
-                     "helium.grpc.public.key=14abc"]:
+                     "helium.grpc.public.key=14abc", "spring.mail.password=", "password = \"\""]:
             self.assertEqual(self.m.line(line), line)
 
 
@@ -152,6 +165,27 @@ class CompareTest(unittest.TestCase):
             bcd.report(self.box, self.src, self.m, front=None)
         self.assertIn("not read: no", out.getvalue())
 
+    def test_words_the_public_template_never_uses_are_masked_on_the_box_side(self):
+        sql = "    create role chirpstack with login password 'Hunter2pw';"
+        write(self.src / "chirpstack", "configuration/postgresql/initdb/001-init-chirpstack.sh",
+              "    create role chirpstack with login password '@DBPASSWORD@';\n")
+        write(self.box, "configuration/postgresql/initdb/001-init-chirpstack.sh", sql + "\n")
+        write(self.box, "configuration/helium/notes.env",
+              "TOKEN_FOR=seahorse console.example.invalid 4.11.0 port 8080\n")
+        r = self.results()
+        diff = "\n".join(r["configuration/postgresql/initdb/001-init-chirpstack.sh"].lines)
+        self.assertNotIn("Hunter2pw", diff)
+        self.assertIn("create role chirpstack with login password", diff)
+        box_only = "\n".join(r["configuration/helium/notes.env"].lines)
+        self.assertNotIn("seahorse", box_only)
+        for shown in ("console.example.invalid", "4.11.0", "8080"):
+            self.assertIn(shown, box_only)
+
+    def test_a_binary_box_file_is_not_called_a_credential(self):
+        write(self.box, "configuration/grafana/cache.db", b"\x00\x01data")
+        r = self.results()["configuration/grafana/cache.db"]
+        self.assertEqual((r.status, r.withheld, r.binary), ("box-only", False, True))
+
     def test_the_whole_report_carries_no_secret(self):
         out = io.StringIO()
         with redirect_stdout(out):
@@ -160,7 +194,7 @@ class CompareTest(unittest.TestCase):
         for s in SECRETS:
             self.assertNotIn(s, text)
         self.assertIn("chirpstack/chirpstack:4.11.0", text)  # the diff itself still shows
-        self.assertIn("foo=bar", text)
+        self.assertIn("foo=<<m:", text)  # box-only: the key shows, an unknown value doesn't
 
 
 NUXT = ('<html><script>window.__NUXT__=function(t,e,n){return{config:{apiHost:"https://console.example.invalid",'
@@ -236,6 +270,23 @@ class FrontEnvTest(unittest.TestCase):
     def test_a_build_that_matches_its_env_passes(self):
         env = bcd.front_env(self.CONFIG)
         self.assertEqual(bcd.front_mismatches(self.CONFIG, env, bcd.Masker(b"k" * 16)), [])
+
+    def test_an_existing_env_file_is_made_private_before_the_key_lands(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = pathlib.Path(d) / "front.env"
+            p.write_text("old\n")
+            p.chmod(0o644)
+            modes = []
+            real = bcd.os.fdopen
+            def spy(fd, *a, **k):
+                modes.append(bcd.os.fstat(fd).st_mode & 0o777)
+                return real(fd, *a, **k)
+            bcd.os.fdopen = spy
+            try:
+                bcd.write_env(p, {"MAP_KEY": "AIzaFakeMapKey0123456789abcdefXYZ"})
+            finally:
+                bcd.os.fdopen = real
+            self.assertEqual(modes, [0o600])
 
     def test_written_env_keeps_real_values_and_is_private(self):
         with tempfile.TemporaryDirectory() as d:

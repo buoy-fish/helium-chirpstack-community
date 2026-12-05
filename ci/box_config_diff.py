@@ -15,14 +15,18 @@ built with (read from /helium/front/index.html as data, never run).
 
 Masking: a value under a secret-like key, a URL password, a --pass argument,
 or any long random-looking string becomes <<m:xxxxxx>>, an HMAC under a key
-made for this run only. Equal values mask equally within one report, so an
-unchanged line drops out of the diff, but a value can't be recovered or guessed
-from the report. Credential files (the MQTT password file, certificates, the
-Helium keypair) are listed by name only, never read.
+made for this run only. On the box side, so does any word the public tree
+never uses, unless it is a number, version, IP or hostname. Keys stay
+readable. Equal values mask equally within one report, so an unchanged line
+drops out of the diff, but a value can't be recovered or guessed from the
+report. Credential files (the MQTT password file, certificates, the Helium
+keypair) are compared but never printed; neither are binary files.
 
 The report is meant to be pasted back for review: it holds hostnames and
-config, never a secret. Ceilings: it masks by pattern, so read it before you
-paste it. It ignores file modes and ownership.
+config, not secrets. Ceilings: a secret shaped like a hostname or a short
+number, or equal to a word the template uses, is masked only if it sits under a
+secret-named key, so read the report before you paste it. It ignores file
+modes and ownership.
 
 --write-front-env writes the deployed front's build values, MAP_KEY
 included, to a 0600 file for ci/build-front.sh. Python 3.8+, stdlib only.
@@ -38,15 +42,23 @@ import re
 import subprocess
 import sys
 
-SECRET_KEY = re.compile(r"(?i)(pass(word|wd)?\b|passwd|password|secret|token|api[_.-]?key|apikey|private[_.-]?key$|"
-                        r"privkey|jwt|credential|salt|cookie|dsn|(^|[_.-])key$|data_source_name)")
+SECRET_KEY = re.compile(r"(?i)(pass(word|wd|phrase)?\b|passwd|password|passphrase|secret|token|api[_.-]?key|apikey|"
+                        r"private[_.-]?key$|key[_.-]private$|privkey|jwt|credential|salt|cookie|dsn|(^|[_.-])key$|"
+                        r"data_source_name)")
 # Keys that name a setting about a secret, not the secret: paths, switches.
 NOT_SECRET_KEY = re.compile(r"(?i)([_.-](path|file|enable|enabled|url)$|^force_|(^|[_.-])public[_.-]key$)")
 # Values that can't be secrets, for the "still shares the template's value" list.
 TRIVIAL = re.compile(r"(?i)^(|true|false|none|null|\d{1,6})$")
-KV = re.compile(r"""^(\s*(?:-\s*)?["']?)([\w.\-]+)(["']?\s*[=:]\s*["']?)(.*?)(["']?\s*,?\s*)$""")
-URL_PASS = re.compile(r"(\b[a-z][\w+.-]*://[^:/@\s\"']+:)([^@\s\"']+)(@)")
+KV = re.compile(r"""^(\s*(?:-\s*|export\s+|-e\s+)?["']?)([\w.\-]+)(["']?\s*[=:]\s*)"""
+                r"""("[^"]*"|'[^']*'|[^\s#,;"']*)(.*)$""")
+URL_PASS = re.compile(r"(\b[a-z][\w+.-]*://[^:/@\s\"']*:)([^@\s\"']+)(@)")
 CLI_PASS = re.compile(r"(--pass(?:word)?[ =]|-P )(\S+)")
+# Fail-closed layer: on the box side, a word the public template never uses is
+# masked unless it has a harmless shape (number, version or IP, hostname,
+# punctuation). Ceiling: a secret shaped like a hostname or a short number,
+# or one that is a word the template uses, is only caught by the rules above.
+WORD = re.compile(r"<<m:[0-9a-f]{6}>>|[A-Za-z0-9_.\-+~]+")
+SAFE_WORD = re.compile(r"[-.=+~_]+|\d{1,5}|v?\d+(\.\d+){1,3}(-[a-z]+\d*)?|[a-z][a-z0-9-]*(\.[a-z0-9-]+)*\.[a-z]{2,}")
 RANDOMISH = re.compile(r"(?<![\w/+=-])[A-Za-z0-9+/_\-]{20,}={0,2}(?![\w/+=-])")
 
 # Under /helium, the only paths compared; everything else there is data.
@@ -70,23 +82,45 @@ def secret_key(key):
 
 
 class Masker:
-    def __init__(self, key=None):
+    def __init__(self, key=None, vocab=None):
         self.key = key or os.urandom(16)
+        self.vocab = vocab  # words of the public tree; None = pattern rules only
 
     def token(self, value):
         return "<<m:" + hmac.new(self.key, value.encode(), hashlib.sha256).hexdigest()[:6] + ">>"
 
-    def line(self, line):
+    def line(self, line, box=False):
         m = KV.match(line)
         # A URL value keeps its user and host; URL_PASS masks its password.
-        if m and m.group(4) and secret_key(m.group(2)) and "://" not in m.group(4):
-            line = m.group(1) + m.group(2) + m.group(3) + self.token(m.group(4)) + m.group(5)
+        if m and secret_key(m.group(2)) and "://" not in m.group(4):
+            v = m.group(4)
+            q = v[0] if v and v[0] in "\"'" else ""
+            inner = v[1:-1] if q else v
+            if inner:
+                line = m.group(1) + m.group(2) + m.group(3) + q + self.token(inner) + q + m.group(5)
         line = URL_PASS.sub(lambda x: x.group(1) + self.token(x.group(2)) + x.group(3), line)
         line = CLI_PASS.sub(lambda x: x.group(1) + self.token(x.group(2)), line)
-        return RANDOMISH.sub(lambda x: self.token(x.group(0)) if _randomish(x.group(0)) else x.group(0), line)
+        line = RANDOMISH.sub(lambda x: self.token(x.group(0)) if _randomish(x.group(0)) else x.group(0), line)
+        if box and self.vocab is not None:
+            # A key=value line keeps its key: keys name settings, values hold secrets.
+            m = KV.match(line)
+            head, rest = (line[:m.end(3)], line[m.end(3):]) if m else ("", line)
+            line = head + WORD.sub(lambda x: x.group(0) if self._known(x.group(0)) else self.token(x.group(0)), rest)
+        return line
 
-    def text(self, text):
-        return [self.line(l) for l in text.splitlines()]
+    def _known(self, w):
+        return w.startswith("<<m:") or w in self.vocab or bool(SAFE_WORD.fullmatch(w))
+
+    def learn(self, tree):
+        """Use every word in the tree's text files as the known vocabulary."""
+        self.vocab = set()
+        for rel in files_under(pathlib.Path(tree)):
+            text, _ = _read(pathlib.Path(tree) / rel)
+            if text is not None:
+                self.vocab |= set(WORD.findall(text))
+
+    def text(self, text, box=False):
+        return [self.line(l, box) for l in text.splitlines()]
 
 
 def _randomish(s):
@@ -94,8 +128,9 @@ def _randomish(s):
 
 
 class Result:
-    def __init__(self, path, status, lines=(), withheld=False, size=0):
+    def __init__(self, path, status, lines=(), withheld=False, size=0, binary=False):
         self.path, self.status, self.lines, self.withheld, self.size = path, status, list(lines), withheld, size
+        self.binary = binary
 
 
 def files_under(root):
@@ -122,6 +157,7 @@ def _read(p):
 def compare(box, tree, masker):
     box, tree = pathlib.Path(box), pathlib.Path(tree)
     on_box, in_tree = files_under(box), files_under(tree)
+    masker.learn(tree)
     results = []
     for rel in sorted(on_box | in_tree):
         b, t = box / rel, tree / rel
@@ -137,16 +173,16 @@ def compare(box, tree, masker):
             continue
         btext, bbytes = _read(b)
         if rel not in in_tree:
-            lines = [] if btext is None or size > 20000 else masker.text(btext)
-            results.append(Result(rel, "box-only", lines, withheld=btext is None, size=size))
+            lines = [] if btext is None or size > 20000 else masker.text(btext, box=True)
+            results.append(Result(rel, "box-only", lines, size=size, binary=btext is None))
             continue
         ttext, tbytes = _read(t)
         if bbytes == tbytes:
             results.append(Result(rel, "same", size=size))
         elif btext is None or ttext is None:
-            results.append(Result(rel, "differs", ["(binary)"], size=size))
+            results.append(Result(rel, "differs", size=size, binary=True))
         else:
-            diff = difflib.unified_diff(masker.text(ttext), masker.text(btext), "tree/" + rel, "box/" + rel,
+            diff = difflib.unified_diff(masker.text(ttext), masker.text(btext, box=True), "tree/" + rel, "box/" + rel,
                                         n=1, lineterm="")
             lines = list(diff)
             # Only masked values changed when equal-masking lines cancel out: still differs, say so.
@@ -198,6 +234,7 @@ def env_text(env, masker):
 def write_env(path, env):
     path = pathlib.Path(path)
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    os.fchmod(fd, 0o600)  # an existing file keeps its old mode otherwise
     with os.fdopen(fd, "w") as f:
         f.write("".join(f"{k}={v}\n" for k, v in env.items()))
     os.chmod(path, 0o600)
@@ -356,7 +393,8 @@ def report(box, src, masker, front, front_note=None):
             continue
         print(f"## {title}\n")
         for r in group:
-            note = " (credential file: not read)" if r.withheld else (f" ({r.size} bytes)" if r.size else "")
+            note = (" (credential file: compared, never printed)" if r.withheld else " (binary: not printed)"
+                    if r.binary else f" ({r.size} bytes)" if r.size else "")
             print(f"### {r.path}{note}")
             if r.lines:
                 print("```\n" + "\n".join(r.lines) + "\n```")
@@ -404,6 +442,8 @@ def main():
             front = deployed_front_config(index)
         except ValueError as e:  # an unexpected payload shape: still give the config diff
             note = f"{index}: {e}"
+    if a.write_front_env and front is None:
+        sys.exit(f"--write-front-env: front build values not read ({note or f'no {index}'}); nothing written")
     if front is not None and a.write_front_env:
         write_env(a.write_front_env, front_env(front))
         print(f"(wrote {a.write_front_env}, mode 0600)", file=sys.stderr)

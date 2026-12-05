@@ -50,12 +50,13 @@ sudo ci/build-front.sh /root/hcc-front.env "build/front-$(git rev-parse --short 
 ```
 
 `box_config_diff.py` compares `/helium` (compose files, `configuration/`,
-`cli/`) with the patched tree, masking every secret-looking value with a
-per-run HMAC, so equal values still compare equal. It lists credential files
-by name only, never reading them. It also reads the values the running front was built with
+`cli/`) with the patched tree. It masks secret-looking values, and on the box
+side any word the public tree never uses, with a per-run HMAC, so equal values
+still compare equal. It compares credential files but never prints them. It also reads the values the running front was built with
 from `/helium/front/index.html` and, with `--write-front-env`, writes them to
 a 0600 file for `build-front.sh`, which checks that the new front carries each
-of them. The masking is by pattern: read the report before sharing it.
+of them. Read the report before sharing it: see the script's docstring for
+what masking can miss.
 
 ## When a patch stops applying
 

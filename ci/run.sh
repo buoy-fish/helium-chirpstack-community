@@ -30,10 +30,12 @@ echo "== front: nuxt generate"
 echo "== console image"
 # shellcheck source=../UPSTREAM
 . "$root/UPSTREAM"
+# The upstream commit actually built (ci/run.sh <ref> overrides the pin).
+upstream=$(git -C "$src" rev-parse "HEAD~$(find "$root/patches" -name '*.patch' | wc -l | tr -d ' ')")
 docker build -q -t hcc-console:ci \
   --label org.opencontainers.image.source=https://github.com/buoy-fish/helium-chirpstack-community \
   --label org.opencontainers.image.revision="$(git -C "$root" rev-parse HEAD)" \
-  --label fish.buoy.upstream="$UPSTREAM_REPO@$UPSTREAM_REF" \
+  --label fish.buoy.upstream="$UPSTREAM_REPO@$upstream" \
   --label org.opencontainers.image.description="disk91 helium-chirpstack-community console, plus buoy-fish patches/" \
   --label org.opencontainers.image.title=hcc-console \
   --label org.opencontainers.image.version= \
