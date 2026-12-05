@@ -14,6 +14,10 @@ echo "== box config"
 docker run --rm -v "$root":/w:ro -e SRC=/w/build/src python:3.12-slim \
   python3 /w/ci/test_box_config.py -v
 
+echo "== upstream guards: background jobs and ChirpStack delete paths"
+docker run --rm -v "$root":/w:ro -e SRC=/w/build/src python:3.12-slim \
+  python3 /w/ci/test_upstream_guards.py -v
+
 echo "== backend: compile + unit tests (incl. Access shim)"
 # JDK 21 = build.gradle's sourceCompatibility. The image runs on upstream's JRE.
 docker run --rm -v "$src":/src -w /src -v hcc-gradle-cache:/root/.gradle \

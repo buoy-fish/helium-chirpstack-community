@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jtbuffmire <jameson@buffmire.com>
 Date: Fri, 4 Dec 2026 18:25:32 -0800
-Subject: [PATCH 1/4] console box: authenticated MQTT broker, Redis stream
+Subject: [PATCH 1/5] console box: authenticated MQTT broker, Redis stream
  tuning, data-dir ownership
 
 Broker binds 0.0.0.0:1883 with allow_anonymous false + password_file + ACL. Every internal client (ChirpStack, region backends, gateway bridges, console MqttLoRaListener, exporter) authenticates as chirpstack_internal / @MQTT_INTERNAL_PASSWORD@, substituted by makeiteasy.sh. password_file and acl.conf are bind-mounted so a container recreate keeps them (2026-06-12 outage).

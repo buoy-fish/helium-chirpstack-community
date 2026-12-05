@@ -10,6 +10,17 @@ turns a bump PR red if upstream breaks it.
 | `0002` npm front build | `Makefile` and lint scripts use npm, not yarn. Lockfile reconciled. | the Nuxt build in `ci/run.sh` | Upstream ships `package-lock.json` but still calls yarn. |
 | `0003` Access shim | `GET /console/1.0/sign/access` verifies `Cf-Access-Jwt-Assertion` against the team JWKS and, match-only, mints the console bearer, plus a ChirpStack bearer when `chirpstack.api.secret` is set (without it, ChirpStack views ask for a login). Login page tries it first. | the gradle unit tests (`AccessJwtVerifierTest`, `AccessShimServiceTest`, `AccessShimUsersTest`, `*BearerMinterTest`) | Walk-in sign-in behind Cloudflare Access (buoy-services ADR-0002). |
 | `0004` default tenant | Login seeds `localStorage.tenantId` from build-time `DEFAULT_TENANT_ID` when no tenant is selected. | **none** (front only) | ChirpStack opens the first tenant by name, which isn't ours. |
+| `0005` no automatic purge | Upstream's `cleanUsers()` job (Nov 2026): its banned-user tenant deletion needs a new flag, `helium.user.purge.banned.enable` (default false), separate from the inactive-user purge (`helium.user.purge.enable`, default false). | `UserPurgeDisabledTest` (2 cases); `test_box_config` `PurgeTest`; `ci/test_upstream_guards.py` | Upstream runs it every 10 min from boot, unconditionally. It deletes the ChirpStack tenant (cascade: apps, devices, gateways) of every disabled tenant admin, even when the tenant has other owners. One such user is enough to lose a whole tenant. **Don't turn either flag on:** upstream's check also looks inverted (it re-deletes on every run, and the user delete almost never fires). |
+
+**Every bump:** `ci/test_upstream_guards.py` lists, in the patched tree:
+- every `@Scheduled` job and startup hook;
+- every method that deletes in ChirpStack (`*/Delete*`) or removes from our
+  Helium route (`action_v1.remove`);
+- the direct callers of those methods;
+
+each with call counts. A bump that changes any of these goes red until a human
+reads it and runs `--update` (or adds a patch). It doesn't see edits *inside*
+an existing method; read those in the bump diff.
 
 ## Known gaps
 
