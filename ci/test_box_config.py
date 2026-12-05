@@ -115,6 +115,16 @@ class InternalClientsTest(unittest.TestCase):
         self.assertIn(f"--user {INTERNAL_USER} --pass {PLACEHOLDER}", block)
 
 
+class PurgeTest(unittest.TestCase):
+    def test_no_automatic_tenant_or_user_purge_is_switched_on(self):
+        # Patch 0005: either flag on lets cleanUsers() delete ChirpStack tenants,
+        # cascading to their devices. Both must stay off (missing = off).
+        props = (CONF / "helium" / "configuration.properties").read_text(encoding="latin-1")
+        for flag in ("helium.user.purge.enable", "helium.user.purge.banned.enable"):
+            self.assertNotRegex(props, rf"(?m)^{re.escape(flag)}\s*=\s*true", flag)
+        self.assertRegex(props, r"(?m)^helium\.user\.purge\.banned\.enable=false$")
+
+
 class SubstitutionTest(unittest.TestCase):
     def test_installer_substitutes_every_file_that_carries_the_placeholder(self):
         # A placeholder the installer misses reaches the broker as a literal

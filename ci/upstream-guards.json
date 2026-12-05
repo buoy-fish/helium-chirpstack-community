@@ -32,11 +32,44 @@
     "eu.heliumiot.console.service.TransactionService.scanStripeTransactionJob @Scheduled(fixedRateString=\"${helium.transaction.intent.upd.scanPeriod}\",initialDelay=5_000)",
     "eu.heliumiot.console.service.UserService.cleanUsers @Scheduled(fixedDelay=600_000,initialDelay=2_000)"
   ],
-  "chirpstack_deletes": [
-    "eu.heliumiot.console.chirpstack.ChirpstackApiAccess.<class> -> DeviceService/Delete",
-    "eu.heliumiot.console.service.HeliumTenantService.clearMigrationApiKey -> InternalService/Delete",
-    "eu.heliumiot.console.service.HeliumTenantService.deleteTenant -> TenantService/Delete",
-    "eu.heliumiot.console.service.UserService.deleteOneUser -> UserService/Delete",
-    "eu.heliumiot.console.service.UserService.userSignupConfirmation -> TenantService/Delete"
+  "startup": [
+    "eu.heliumiot.console.ConsoleApplication.<class> CommandLineRunner x1",
+    "eu.heliumiot.console.mqtt.MqttHeliumListener.initMqtt PostConstruct x1",
+    "eu.heliumiot.console.mqtt.MqttLoRaListener.initMqtt PostConstruct x1",
+    "eu.heliumiot.console.mqtt.MqttSender.initMqtt PostConstruct x1",
+    "eu.heliumiot.console.redis.RedisDeviceEventStreamListener.setupRedisStreamMetaListener PostConstruct x1",
+    "eu.heliumiot.console.redis.RedisDeviceFrameStreamListener.setupRedisStreamMetaListener PostConstruct x1",
+    "eu.heliumiot.console.service.HeliumDeviceCacheService.initHeliumDeviceCacheService PostConstruct x1",
+    "eu.heliumiot.console.service.HeliumDeviceService.initHeliumDeviceService PostConstruct x1",
+    "eu.heliumiot.console.service.HeliumDeviceStatService.initHeliumDeviceStatService PostConstruct x1",
+    "eu.heliumiot.console.service.HeliumOuiDcService.initHeliumOuiDcService PostConstruct x1",
+    "eu.heliumiot.console.service.HeliumParameterService.initHeliumParameterService PostConstruct x1",
+    "eu.heliumiot.console.service.HeliumTenantService.initHeliumTenantService PostConstruct x1",
+    "eu.heliumiot.console.service.HeliumTenantSetupService.initHeliumTenantSetupService PostConstruct x1",
+    "eu.heliumiot.console.service.HeliumTenantStatService.initHeliumTenantStatCacheService PostConstruct x1",
+    "eu.heliumiot.console.service.LogService.initLogService PostConstruct x1",
+    "eu.heliumiot.console.service.NovaService.loadKey PostConstruct x1",
+    "eu.heliumiot.console.service.UserCacheService.initUserCacheService PostConstruct x1",
+    "eu.heliumiot.console.service.UserService.initUserService PostConstruct x1"
+  ],
+  "deletes": [
+    "eu.heliumiot.console.chirpstack.ChirpstackApiAccess.deleteOneDevice -> /api.DeviceService/Delete x1",
+    "eu.heliumiot.console.service.HeliumTenantService.clearMigrationApiKey -> /api.InternalService/DeleteApiKey x1",
+    "eu.heliumiot.console.service.HeliumTenantService.deleteTenant -> /api.TenantService/Delete x1",
+    "eu.heliumiot.console.service.NovaService.grpcUpdateSessions -> helium-route action_v1.remove x1",
+    "eu.heliumiot.console.service.UserService.deleteOneUser -> /api.UserService/Delete x1",
+    "eu.heliumiot.console.service.UserService.userSignupConfirmation -> /api.TenantService/Delete x1"
+  ],
+  "delete_callers": [
+    "eu.heliumiot.console.api.SignInUpApi.<class> -> UserService.userSignupConfirmation x1",
+    "eu.heliumiot.console.api.TenantApi.<class> -> HeliumTenantService.clearMigrationApiKey x1",
+    "eu.heliumiot.console.service.HeliumTenantService.addNewTenant -> HeliumTenantService.deleteTenant x2",
+    "eu.heliumiot.console.service.HeliumTenantService.getTenantApiKey -> HeliumTenantService.clearMigrationApiKey x1",
+    "eu.heliumiot.console.service.NovaService.grpcAddRandomSkf -> NovaService.grpcUpdateSessions x1",
+    "eu.heliumiot.console.service.NovaService.refreshOneEuiSkf -> NovaService.grpcUpdateSessions x1",
+    "eu.heliumiot.console.service.NovaService.refreshOneRouteSkf -> NovaService.grpcUpdateSessions x1",
+    "eu.heliumiot.console.service.NovaService.verifySKFsForAGivenAddr -> NovaService.grpcUpdateSessions x1",
+    "eu.heliumiot.console.service.UserService.cleanUsers -> HeliumTenantService.deleteTenant x2",
+    "eu.heliumiot.console.service.UserService.cleanUsers -> UserService.deleteOneUser x2"
   ]
 }

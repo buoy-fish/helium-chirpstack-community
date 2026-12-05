@@ -1,0 +1,187 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jtbuffmire <jameson@buffmire.com>
+Date: Fri, 4 Dec 2026 19:08:08 -0800
+Subject: [PATCH 5/5] console: no automatic user/tenant purge unless explicitly
+ enabled
+
+Upstream's cleanUsers() (Nov 2026) runs every 10 min from boot and, for each disabled non-admin ChirpStack user who is a tenant admin, deletes that tenant via TenantService/Delete (even when other owners exist); ChirpStack cascades it to every application, device and gateway. One disabled tenant admin is enough to lose a tenant. That half now needs its own flag, helium.user.purge.banned.enable (default false), so enabling the documented inactive-user purge (helium.user.purge.enable) never brings it back.
+
+diff --git a/chirpstack/configuration/helium/configuration.properties b/chirpstack/configuration/helium/configuration.properties
+index 1f9e6c1..c20423a 100644
+--- a/chirpstack/configuration/helium/configuration.properties
++++ b/chirpstack/configuration/helium/configuration.properties
+@@ -92,8 +92,11 @@ chirpstack.dedup.delay.ms=350
+ helium.jwt.signature.key=@JWTSIGNKEY@
+ 
+ ## User Purge
+-# Do not purge inactive users automatically, but banned users are purged, inactive user did not connect and have a tenant with <= 0 DCs
++# Inactive users (no login for period.days, tenant <= max.dc DCs) are purged only if enabled
+ helium.user.purge.enable=false
++# Banned (disabled) users: delete their tenants, cascading to apps, devices and gateways.
++# Patched: off unless enabled. Upstream also deletes when other owners exist.
++helium.user.purge.banned.enable=false
+ # Purge banned user after 365 days ; also inactive users after 365 days of inactivity, if purge is enabled
+ helium.user.purge.period.days=365
+ # Purge an account only if the DC balance is below this value
+diff --git a/src/main/java/eu/heliumiot/console/ConsoleConfig.java b/src/main/java/eu/heliumiot/console/ConsoleConfig.java
+index a91e49e..62c6fc4 100644
+--- a/src/main/java/eu/heliumiot/console/ConsoleConfig.java
++++ b/src/main/java/eu/heliumiot/console/ConsoleConfig.java
+@@ -1043,6 +1043,13 @@ public class ConsoleConfig {
+         return heliumUserPurgeEnable;
+     }
+ 
++    // Patched: the banned-user tenant deletion has its own switch (see UserService.cleanUsers).
++    @Value ("${helium.user.purge.banned.enable:false}")
++    private boolean heliumUserPurgeBannedEnable;
++    public boolean isHeliumUserPurgeBannedEnable() {
++        return heliumUserPurgeBannedEnable;
++    }
++
+     @Value ("${helium.user.purge.period.days:365}")
+     private long heliumUserPurgePeriodDays;
+     public long getHeliumUserPurgePeriodDays() {
+diff --git a/src/main/java/eu/heliumiot/console/service/UserService.java b/src/main/java/eu/heliumiot/console/service/UserService.java
+index 9c9e0ba..79a2d52 100644
+--- a/src/main/java/eu/heliumiot/console/service/UserService.java
++++ b/src/main/java/eu/heliumiot/console/service/UserService.java
+@@ -1094,40 +1094,46 @@ public class UserService {
+ 
+     @Scheduled(fixedDelay = 600_000, initialDelay = 2_000)
+     protected void cleanUsers() {
+-
+-        List<User> inactiveUsers = userRepository.findUsersByIsActive(false);
+-        for ( User u : inactiveUsers ) {
+-            if ( u.isAdmin() ) continue; // make sure we don't delete an admin user
+-            if ( u.getUpdatedAt().getTime() < (Now.NowUtcMs() - 15*Now.ONE_MINUTE) ) {
+-                List<eu.heliumiot.console.jpa.db.UserTenant> t1 = userTenantRepository.findUserTenantByUserId(u.getId());
+-                for (eu.heliumiot.console.jpa.db.UserTenant ut : t1) {
+-                    boolean toDelete = true;
+-                    if ( ! ut.isAdmin() ) {
+-                        // the user is not admin, do we have a second user who is admin ?
+-                        List<eu.heliumiot.console.jpa.db.UserTenant> owners = userTenantRepository.findUserTenantByTenantId(ut.getTenantId());
+-                        if (owners.size() > 1) {
+-                            toDelete = false;
++        // Patched: upstream runs this banned-user half unconditionally. It deletes
++        // the ChirpStack tenant (cascade: apps, devices, gateways) of any disabled
++        // tenant admin, even when the tenant has other owners. It now needs its own
++        // flag, helium.user.purge.banned.enable (default false), separate from the
++        // inactive-user purge below (helium.user.purge.enable).
++        if ( consoleConfig.isHeliumUserPurgeBannedEnable() ) {
++            List<User> inactiveUsers = userRepository.findUsersByIsActive(false);
++            for ( User u : inactiveUsers ) {
++                if ( u.isAdmin() ) continue; // make sure we don't delete an admin user
++                if ( u.getUpdatedAt().getTime() < (Now.NowUtcMs() - 15*Now.ONE_MINUTE) ) {
++                    List<eu.heliumiot.console.jpa.db.UserTenant> t1 = userTenantRepository.findUserTenantByUserId(u.getId());
++                    for (eu.heliumiot.console.jpa.db.UserTenant ut : t1) {
++                        boolean toDelete = true;
++                        if ( ! ut.isAdmin() ) {
++                            // the user is not admin, do we have a second user who is admin ?
++                            List<eu.heliumiot.console.jpa.db.UserTenant> owners = userTenantRepository.findUserTenantByTenantId(ut.getTenantId());
++                            if (owners.size() > 1) {
++                                toDelete = false;
++                            }
+                         }
+-                    }
+-                    if ( toDelete ) {
+-                        // delete the chirpstack tenant
+-                        // This is cascade deleting application, integration, devices, gateways, etc.
+-                        try {
+-                            log.info(Tools.ANSI_RED+"[userService] Purge tenant {} for banned user {}"+Tools.ANSI_RESET, ut.getTenantId().toString(), u.getEmail());
+-                            heliumTenantService.deleteTenant(u.getId().toString(), ut.getTenantId().toString(), true);
+-                        } catch (ITRightException | ITParseException x) {
+-                            log.error("[userService] Impossible to delete tenant {} for banned user {} - {}", ut.getTenantId().toString(), u.getEmail(), x.getMessage());
++                        if ( toDelete ) {
++                            // delete the chirpstack tenant
++                            // This is cascade deleting application, integration, devices, gateways, etc.
++                            try {
++                                log.info(Tools.ANSI_RED+"[userService] Purge tenant {} for banned user {}"+Tools.ANSI_RESET, ut.getTenantId().toString(), u.getEmail());
++                                heliumTenantService.deleteTenant(u.getId().toString(), ut.getTenantId().toString(), true);
++                            } catch (ITRightException | ITParseException x) {
++                                log.error("[userService] Impossible to delete tenant {} for banned user {} - {}", ut.getTenantId().toString(), u.getEmail(), x.getMessage());
++                            }
+                         }
+                     }
+-                }
+-            } else {
+-                // check the last login time to see if we can delete the user
+-                UserCacheService.UserCacheElement uce = userCacheService.getUserById(u.getId().toString());
+-                if ( uce != null ) {
+-                    if ( uce.heliumUser.getLastSeen() < (Now.NowUtcMs() - consoleConfig.getHeliumUserPurgePeriodDays()*Now.ONE_FULL_DAY) ) {
+-                        log.info(Tools.ANSI_RED+"[userService] Purge banned user {}, after lock period, last seen {}"+Tools.ANSI_RESET, u.getEmail(), DateConverters.msToStringDate(uce.heliumUser.getLastSeen()));
+-                        deleteOneUser(u.getId().toString());
+-                        userCacheService.flushHeliumUser(u.getId().toString());
++                } else {
++                    // check the last login time to see if we can delete the user
++                    UserCacheService.UserCacheElement uce = userCacheService.getUserById(u.getId().toString());
++                    if ( uce != null ) {
++                        if ( uce.heliumUser.getLastSeen() < (Now.NowUtcMs() - consoleConfig.getHeliumUserPurgePeriodDays()*Now.ONE_FULL_DAY) ) {
++                            log.info(Tools.ANSI_RED+"[userService] Purge banned user {}, after lock period, last seen {}"+Tools.ANSI_RESET, u.getEmail(), DateConverters.msToStringDate(uce.heliumUser.getLastSeen()));
++                            deleteOneUser(u.getId().toString());
++                            userCacheService.flushHeliumUser(u.getId().toString());
++                        }
+                     }
+                 }
+             }
+diff --git a/src/test/java/eu/heliumiot/console/service/UserPurgeDisabledTest.java b/src/test/java/eu/heliumiot/console/service/UserPurgeDisabledTest.java
+new file mode 100644
+index 0000000..f30e461
+--- /dev/null
++++ b/src/test/java/eu/heliumiot/console/service/UserPurgeDisabledTest.java
+@@ -0,0 +1,56 @@
++package eu.heliumiot.console.service;
++
++import eu.heliumiot.console.ConsoleConfig;
++import eu.heliumiot.console.jpa.repository.HeliumUserRepository;
++import eu.heliumiot.console.jpa.repository.UserRepository;
++import eu.heliumiot.console.jpa.repository.UserTenantRepository;
++import org.junit.jupiter.api.Test;
++
++import static org.mockito.Mockito.*;
++
++/**
++ * Upstream's cleanUsers() job (disk91, Nov 2026) deletes the ChirpStack tenant
++ * of every disabled non-admin user who is that tenant's admin, cascading to
++ * all its applications and devices. One disabled tenant admin is enough to
++ * lose a whole tenant. With helium.user.purge.enable=false (the default) the
++ * job must touch nothing.
++ */
++public class UserPurgeDisabledTest {
++
++    @Test
++    void purgeDisabledMeansNoUserOrTenantIsReadOrDeleted() {
++        UserService svc = new UserService();
++        svc.consoleConfig = mock(ConsoleConfig.class);
++        when(svc.consoleConfig.isHeliumUserPurgeEnable()).thenReturn(false);
++        svc.userRepository = mock(UserRepository.class);
++        svc.userTenantRepository = mock(UserTenantRepository.class);
++        svc.heliumUserRepository = mock(HeliumUserRepository.class);
++        svc.heliumTenantService = mock(HeliumTenantService.class);
++        svc.userCacheService = mock(UserCacheService.class);
++
++        svc.cleanUsers();
++
++        verifyNoInteractions(svc.userRepository, svc.userTenantRepository,
++                svc.heliumUserRepository, svc.heliumTenantService, svc.userCacheService);
++    }
++
++    @Test
++    void inactiveUserPurgeAloneNeverRunsTheBannedUserTenantDeletion() {
++        // Turning on upstream's documented purge (365-day-inactive users) must
++        // not also bring back the banned-user tenant deletion: that half has its
++        // own flag, helium.user.purge.banned.enable, default false.
++        UserService svc = new UserService();
++        svc.consoleConfig = mock(ConsoleConfig.class);
++        when(svc.consoleConfig.isHeliumUserPurgeEnable()).thenReturn(true);
++        when(svc.consoleConfig.isHeliumUserPurgeBannedEnable()).thenReturn(false);
++        svc.userRepository = mock(UserRepository.class);
++        svc.userTenantRepository = mock(UserTenantRepository.class);
++        svc.heliumUserRepository = mock(HeliumUserRepository.class);
++        svc.heliumTenantService = mock(HeliumTenantService.class);
++        svc.userCacheService = mock(UserCacheService.class);
++
++        svc.cleanUsers();
++
++        verifyNoInteractions(svc.userRepository);
++    }
++}
