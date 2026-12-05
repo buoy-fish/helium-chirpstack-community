@@ -11,7 +11,7 @@ It prints, for each file under /helium/docker-compose*.yml,
 /helium/configuration and /helium/cli: same, differs (masked unified diff),
 box-only (masked content) or tree-only. Then it lists secret-named values the box
 still shares with the public template, and the values the deployed front was
-built with (read from /helium/front/index.html; needs node or docker).
+built with (read from /helium/front/index.html as data, never run).
 
 Masking: a value under a secret-like key, a URL password, a --pass argument,
 or any long random-looking string becomes <<m:xxxxxx>>, an HMAC under a key
@@ -35,7 +35,6 @@ import json
 import os
 import pathlib
 import re
-import shutil
 import subprocess
 import sys
 
@@ -64,16 +63,6 @@ FRONT_VARS = [  # publicRuntimeConfig key -> build variable (nuxt/console/nuxt.c
     ("mapApiKey", "MAP_KEY"),
 ]
 SECRET_FRONT_VARS = {"MAP_KEY"}
-
-NUXT_JS = r"""
-let s = ''; process.stdin.on('data', d => s += d).on('end', () => {
-  const m = s.match(/<script>(window\.__NUXT__=[\s\S]*?)<\/script>/);
-  if (!m) { console.error('no window.__NUXT__ in index.html'); process.exit(2); }
-  const ctx = { window: {} };
-  require('vm').runInNewContext(m[1], ctx, { timeout: 2000 });
-  process.stdout.write(JSON.stringify(ctx.window.__NUXT__.config));
-});
-"""
 
 
 def secret_key(key):
@@ -197,7 +186,7 @@ def front_env(config):
     for key, var in FRONT_VARS:
         if key in config:
             v = config[key]
-            v = json.dumps(v) if isinstance(v, bool) else str(v)
+            v = "" if v is None else json.dumps(v) if isinstance(v, bool) else str(v)
             env[var] = v[:-1] if var == "CHIRPSTACK_HOST" and v.endswith("/") else v
     return env
 
@@ -231,15 +220,119 @@ def front_mismatches(config, env, masker):
             for k, v in env.items() if built.get(k) != v]
 
 
+class _Param:
+    def __init__(self, name):
+        self.name = name
+
+
+class _Literals:
+    """Reads Nuxt's window.__NUXT__ payload without running it.
+
+    Nuxt writes `function(a,b,...){return{config:{...},...}}(v1,v2,...)`, where
+    every value is a literal (string, number, !0/!1, null, void 0, object or
+    array) or one of the parameters. Anything else (a call, an operator, a
+    property access) is refused with ValueError: this is the box's own front,
+    but the page is built from upstream code and the script runs as root.
+    """
+    TOKEN = re.compile(r"""\s*(?:(?P<str>"(?:[^"\\\n]|\\.)*")|(?P<num>-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)"""
+                       r"""|(?P<bang>![01])\b|(?P<void>void 0)\b|(?P<id>[A-Za-z_$][\w$]*)|(?P<p>[{}\[\]:,()]))""")
+
+    def __init__(self, text):
+        self.text, self.pos = text, 0
+
+    def next(self):
+        m = self.TOKEN.match(self.text, self.pos)
+        if not m:
+            raise ValueError(f"unexpected {self.text[self.pos:self.pos + 20]!r} at {self.pos}")
+        self.pos = m.end()
+        return m.lastgroup, m.group(m.lastgroup)
+
+    def expect(self, punct):
+        kind, tok = self.next()
+        if (kind, tok) != ("p", punct):
+            raise ValueError(f"expected {punct!r}, got {tok!r} at {self.pos}")
+
+    def value(self, params):
+        kind, tok = self.next()
+        if kind in ("str", "num"):
+            return json.loads(tok)
+        if kind == "bang":
+            return tok == "!0"
+        if kind == "void":
+            return None
+        if kind == "id":
+            if tok in ("null", "true", "false"):
+                return json.loads(tok)
+            if tok in params:
+                return _Param(tok)
+            raise ValueError(f"unknown name {tok!r}")
+        if tok == "{":
+            out = {}
+            kind, tok = self.next()
+            while tok != "}":
+                if kind not in ("id", "str"):
+                    raise ValueError(f"bad key {tok!r}")
+                key = json.loads(tok) if kind == "str" else tok
+                self.expect(":")
+                out[key] = self.value(params)
+                kind, tok = self.next()
+                if tok == ",":
+                    kind, tok = self.next()
+                elif tok != "}":
+                    raise ValueError(f"expected ',' or '}}', got {tok!r}")
+            return out
+        if tok == "[":
+            out = []
+            while True:
+                if self.text[self.pos:].lstrip().startswith("]"):
+                    self.next()
+                    return out
+                out.append(self.value(params))
+                _, tok = self.next()
+                if tok == "]":
+                    return out
+                if tok != ",":
+                    raise ValueError(f"expected ',' or ']', got {tok!r}")
+        raise ValueError(f"unexpected {tok!r}")
+
+
+def _resolve(v, args):
+    if isinstance(v, _Param):
+        return args.get(v.name)
+    if isinstance(v, dict):
+        return {k: _resolve(x, args) for k, x in v.items()}
+    if isinstance(v, list):
+        return [_resolve(x, args) for x in v]
+    return v
+
+
+def nuxt_config(html):
+    """The publicRuntimeConfig in a generated index.html, read as data."""
+    m = re.search(r"<script>window\.__NUXT__=function\(([\w$,]*)\)\{return", html)
+    if not m:
+        raise ValueError("no window.__NUXT__ payload")
+    params = [p for p in m.group(1).split(",") if p]
+    r = _Literals(html)
+    r.pos = m.end()
+    body = r.value(set(params))
+    for punct in "}(":
+        r.expect(punct)
+    values = []
+    while not r.text[r.pos:].lstrip().startswith(")"):
+        values.append(r.value(set()))
+        if not r.text[r.pos:].lstrip().startswith(")"):
+            r.expect(",")
+    r.expect(")")
+    if not re.match(r"\s*;?\s*</script>", r.text[r.pos:]):
+        raise ValueError("trailing code after the payload")
+    config = _resolve(body, dict(zip(params, values)))
+    if not isinstance(config, dict) or not isinstance(config.get("config"), dict):
+        raise ValueError("payload has no config object")
+    return config["config"]
+
+
 def deployed_front_config(index_html):
-    """The publicRuntimeConfig the deployed front was built with."""
-    html = pathlib.Path(index_html).read_text()
-    if shutil.which("node"):
-        cmd = ["node", "-e", NUXT_JS]
-    else:
-        cmd = ["docker", "run", "--rm", "-i", "--network", "none", "node:22-alpine", "node", "-e", NUXT_JS]
-    out = subprocess.run(cmd, input=html, capture_output=True, text=True, check=True).stdout
-    return json.loads(out)
+    return nuxt_config(pathlib.Path(index_html).read_text())
 
 
 def _git(src, *args):
@@ -250,7 +343,7 @@ def _git(src, *args):
         return "?"
 
 
-def report(box, src, masker, front):
+def report(box, src, masker, front, front_note=None):
     box, src = pathlib.Path(box), pathlib.Path(src)
     results = compare(box, src / "chirpstack", masker)
     count = lambda s: sum(r.status == s for r in results)  # noqa: E731
@@ -275,7 +368,7 @@ def report(box, src, masker, front):
     print("## Secret-named values the box still shares with the public template\n")
     print("\n".join(f"- {p}: {k}" for p, k in kept) or "(none)")
     if front is None:
-        print(f"\n## Front build values\n\nnot read: no {box}/front/index.html")
+        print(f"\n## Front build values\n\nnot read: {front_note or f'no {box}/front/index.html'}")
     else:
         print("\n## Front build values (from the deployed index.html)\n\n```\n" + env_text(front_env(front), masker)
               + "\n```")
@@ -305,11 +398,16 @@ def main():
     if not (pathlib.Path(a.src) / "chirpstack").is_dir():
         sys.exit(f"no {a.src}/chirpstack: run ci/apply.sh first")
     index = pathlib.Path(a.box) / "front" / "index.html"
-    front = deployed_front_config(index) if index.is_file() else None
+    front, note = None, None
+    if index.is_file():
+        try:
+            front = deployed_front_config(index)
+        except ValueError as e:  # an unexpected payload shape: still give the config diff
+            note = f"{index}: {e}"
     if front is not None and a.write_front_env:
         write_env(a.write_front_env, front_env(front))
         print(f"(wrote {a.write_front_env}, mode 0600)", file=sys.stderr)
-    report(a.box, a.src, masker, front)
+    report(a.box, a.src, masker, front, note)
 
 
 if __name__ == "__main__":

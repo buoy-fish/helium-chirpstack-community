@@ -163,6 +163,36 @@ class CompareTest(unittest.TestCase):
         self.assertIn("foo=bar", text)
 
 
+NUXT = ('<html><script>window.__NUXT__=function(t,e,n){return{config:{apiHost:"https://console.example.invalid",'
+        'chirpstackHost:t,defaultTenant:"",consoleName:"Ex\\u0041mple \\"q\\"",maxDevices:500,disablePurchase:e,'
+        'community:!0,cdn:null,gone:void 0,mapApiKey:n,_app:{basePath:"/",list:[1,"a"]}}}}'
+        '("https://console.example.invalid/",!1,"AIzaFakeMapKey0123456789abcdefXYZ");</script></html>')
+
+
+class NuxtPayloadTest(unittest.TestCase):
+    def test_reads_the_runtime_config_without_running_it(self):
+        cfg = bcd.nuxt_config(NUXT)
+        self.assertEqual(cfg["chirpstackHost"], "https://console.example.invalid/")  # a parameter
+        self.assertEqual(cfg["consoleName"], 'ExAmple "q"')
+        self.assertIs(cfg["disablePurchase"], False)
+        self.assertIs(cfg["community"], True)
+        self.assertEqual(cfg["maxDevices"], 500)
+        self.assertIsNone(cfg["gone"])
+        self.assertEqual(cfg["_app"]["list"], [1, "a"])
+        self.assertEqual(bcd.front_env(cfg)["MAP_KEY"], "AIzaFakeMapKey0123456789abcdefXYZ")
+
+    def test_anything_but_literals_is_refused(self):
+        for evil in ['apiHost:require("child_process")', 'apiHost:"a"+"b"', 'apiHost:(1)',
+                     'apiHost:t.constructor', 'apiHost:`x`']:
+            html = NUXT.replace('apiHost:"https://console.example.invalid"', evil)
+            with self.assertRaises(ValueError, msg=evil):
+                bcd.nuxt_config(html)
+
+    def test_a_page_without_the_payload_is_refused(self):
+        with self.assertRaises(ValueError):
+            bcd.nuxt_config("<html></html>")
+
+
 class FrontEnvTest(unittest.TestCase):
     CONFIG = {"apiHost": "https://console.example.invalid", "chirpstackHost": "https://console.example.invalid/",
               "defaultTenant": "00000000-0000-0000-0000-000000000001", "consoleName": "Example",
