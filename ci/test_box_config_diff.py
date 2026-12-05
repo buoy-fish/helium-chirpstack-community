@@ -82,6 +82,18 @@ class MaskTest(unittest.TestCase):
         ]:
             self.assertNotIn(secret, self.m.line(line), line)
 
+    def test_a_secret_keyed_value_is_masked_whole_by_the_key_rule_alone(self):
+        for line, rest in [("password=abc def", "def"), ("password: two words  # note", "words"),
+                           ("password=abc,def", "def"), ("pass=abc;def", "def"), ('secret="abc" def', "def")]:
+            out = self.m.line(line)  # no vocab: the key rule must cover it
+            self.assertNotIn(rest, out, line)
+        self.assertTrue(self.m.line("password: two words  # note").endswith("  # note"))
+
+    def test_secret_keys_inside_a_line_are_masked(self):
+        for line in ["spring.datasource.url=jdbc:postgresql://h/db?user=u&password=admin",
+                     'db = { password = "admin" }', 'command: ["mosquitto", "--password", "admin"]']:
+            self.assertNotIn("admin", self.m.line(line), line)
+
     def test_masking_keeps_closing_quotes_and_trailing_comments(self):
         self.assertRegex(self.m.line('secret="abc"  # rotated'), r'^secret="<<m:[0-9a-f]{6}>>"  # rotated$')
 
@@ -165,21 +177,21 @@ class CompareTest(unittest.TestCase):
             bcd.report(self.box, self.src, self.m, front=None)
         self.assertIn("not read: no", out.getvalue())
 
-    def test_words_the_public_template_never_uses_are_masked_on_the_box_side(self):
+    def test_anything_the_public_template_never_says_is_masked_on_the_box_side(self):
         sql = "    create role chirpstack with login password 'Hunter2pw';"
         write(self.src / "chirpstack", "configuration/postgresql/initdb/001-init-chirpstack.sh",
               "    create role chirpstack with login password '@DBPASSWORD@';\n")
         write(self.box, "configuration/postgresql/initdb/001-init-chirpstack.sh", sql + "\n")
-        write(self.box, "configuration/helium/notes.env",
-              "TOKEN_FOR=seahorse console.example.invalid 4.11.0 port 8080\n")
+        write(self.box, "configuration/helium/notes.yml",
+              "mqtt_x: hunter.ab\npw: Abc$12345\n  abcdefPASS:\nZm9vYmFyYmF6=\nport: 8080\n")
         r = self.results()
         diff = "\n".join(r["configuration/postgresql/initdb/001-init-chirpstack.sh"].lines)
         self.assertNotIn("Hunter2pw", diff)
         self.assertIn("create role chirpstack with login password", diff)
-        box_only = "\n".join(r["configuration/helium/notes.env"].lines)
-        self.assertNotIn("seahorse", box_only)
-        for shown in ("console.example.invalid", "4.11.0", "8080"):
-            self.assertIn(shown, box_only)
+        box_only = "\n".join(r["configuration/helium/notes.yml"].lines)
+        for hidden in ("hunter.ab", "12345", "abcdefPASS", "Zm9vYmFyYmF6", "8080", "mqtt_x"):
+            self.assertNotIn(hidden, box_only)
+        self.assertIn("chirpstack/chirpstack:4.11.0", "\n".join(r["docker-compose.yml"].lines))  # image lines stay readable
 
     def test_a_binary_box_file_is_not_called_a_credential(self):
         write(self.box, "configuration/grafana/cache.db", b"\x00\x01data")
@@ -194,7 +206,7 @@ class CompareTest(unittest.TestCase):
         for s in SECRETS:
             self.assertNotIn(s, text)
         self.assertIn("chirpstack/chirpstack:4.11.0", text)  # the diff itself still shows
-        self.assertIn("foo=<<m:", text)  # box-only: the key shows, an unknown value doesn't
+        self.assertNotIn("foo=bar", text)  # box-only: text the template never says is masked, keys too
 
 
 NUXT = ('<html><script>window.__NUXT__=function(t,e,n){return{config:{apiHost:"https://console.example.invalid",'
@@ -221,6 +233,18 @@ class NuxtPayloadTest(unittest.TestCase):
             html = NUXT.replace('apiHost:"https://console.example.invalid"', evil)
             with self.assertRaises(ValueError, msg=evil):
                 bcd.nuxt_config(html)
+
+    def test_deep_nesting_is_refused_not_a_crash(self):
+        html = NUXT.replace('maxDevices:500', 'maxDevices:' + "[" * 5000 + "]" * 5000)
+        with self.assertRaises(ValueError):
+            bcd.nuxt_config(html)
+
+    def test_plain_object_and_parenthesised_payloads_are_read(self):
+        plain = '<script>window.__NUXT__={config:{apiHost:"https://a.invalid"}};</script>'
+        self.assertEqual(bcd.nuxt_config(plain)["apiHost"], "https://a.invalid")
+        paren = ('<script>window.__NUXT__=(function(t){return {config:{apiHost:t}}}("https://b.invalid"));'
+                 '</script>')
+        self.assertEqual(bcd.nuxt_config(paren)["apiHost"], "https://b.invalid")
 
     def test_a_page_without_the_payload_is_refused(self):
         with self.assertRaises(ValueError):
@@ -287,6 +311,12 @@ class FrontEnvTest(unittest.TestCase):
             finally:
                 bcd.os.fdopen = real
             self.assertEqual(modes, [0o600])
+
+    def test_a_value_that_would_add_an_env_line_is_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            for bad in ("x\nNODE_OPTIONS=--require /app/e.js", "x\ry", "x\0y"):
+                with self.assertRaises(ValueError, msg=repr(bad)):
+                    bcd.write_env(pathlib.Path(d) / "front.env", {"CONSOLE_NAME": bad})
 
     def test_written_env_keeps_real_values_and_is_private(self):
         with tempfile.TemporaryDirectory() as d:

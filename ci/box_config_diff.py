@@ -13,20 +13,21 @@ box-only (masked content) or tree-only. Then it lists secret-named values the bo
 still shares with the public template, and the values the deployed front was
 built with (read from /helium/front/index.html as data, never run).
 
-Masking: a value under a secret-like key, a URL password, a --pass argument,
-or any long random-looking string becomes <<m:xxxxxx>>, an HMAC under a key
-made for this run only. On the box side, so does any word the public tree
-never uses, unless it is a number, version, IP or hostname. Keys stay
-readable. Equal values mask equally within one report, so an unchanged line
-drops out of the diff, but a value can't be recovered or guessed from the
-report. Credential files (the MQTT password file, certificates, the Helium
-keypair) are compared but never printed; neither are binary files.
+Masking: a value under a secret-like key (anywhere in a line), a URL
+password, a --pass argument, or any long random-looking string becomes
+<<m:xxxxxx>>, an HMAC under a key made for this run only. On the box side,
+every piece of a line that the public tree never says is masked too, keys
+included; only `image:` lines show as they are. Equal values mask equally
+within one report, so an unchanged line drops out of the diff, but a value
+can't be recovered or guessed from the report. Credential files (the MQTT
+password file, certificates, the Helium keypair) are compared but never
+printed; neither are binary files.
 
-The report is meant to be pasted back for review: it holds hostnames and
-config, not secrets. Ceilings: a secret shaped like a hostname or a short
-number, or equal to a word the template uses, is masked only if it sits under a
-secret-named key, so read the report before you paste it. It ignores file
-modes and ownership.
+The report is meant to be pasted back for review: it holds the template's
+own text and masked tokens, not secrets. Ceiling: a secret that equals a piece
+of the public template and isn't under a secret-named key prints (public
+text, but it shows the value in use). Read the report before you paste it.
+It ignores file modes and ownership.
 
 --write-front-env writes the deployed front's build values, MAP_KEY
 included, to a 0600 file for ci/build-front.sh. Python 3.8+, stdlib only.
@@ -49,16 +50,21 @@ SECRET_KEY = re.compile(r"(?i)(pass(word|wd|phrase)?\b|passwd|password|passphras
 NOT_SECRET_KEY = re.compile(r"(?i)([_.-](path|file|enable|enabled|url)$|^force_|(^|[_.-])public[_.-]key$)")
 # Values that can't be secrets, for the "still shares the template's value" list.
 TRIVIAL = re.compile(r"(?i)^(|true|false|none|null|\d{1,6})$")
+# A value runs to the end of the line, less a " # comment" or a trailing comma;
+# a quoted value keeps its quotes outside the mask.
 KV = re.compile(r"""^(\s*(?:-\s*|export\s+|-e\s+)?["']?)([\w.\-]+)(["']?\s*[=:]\s*)"""
-                r"""("[^"]*"|'[^']*'|[^\s#,;"']*)(.*)$""")
+                r"""("[^"]*"|'[^']*'|.*?)(\s+#.*|\s*,?\s*)$""")
 URL_PASS = re.compile(r"(\b[a-z][\w+.-]*://[^:/@\s\"']*:)([^@\s\"']+)(@)")
-CLI_PASS = re.compile(r"(--pass(?:word)?[ =]|-P )(\S+)")
-# Fail-closed layer: on the box side, a word the public template never uses is
-# masked unless it has a harmless shape (number, version or IP, hostname,
-# punctuation). Ceiling: a secret shaped like a hostname or a short number,
-# or one that is a word the template uses, is only caught by the rules above.
-WORD = re.compile(r"<<m:[0-9a-f]{6}>>|[A-Za-z0-9_.\-+~]+")
-SAFE_WORD = re.compile(r"[-.=+~_]+|\d{1,5}|v?\d+(\.\d+){1,3}(-[a-z]+\d*)?|[a-z][a-z0-9-]*(\.[a-z0-9-]+)*\.[a-z]{2,}")
+CLI_PASS = re.compile(r"""(--pass(?:word)?[ =]|-P |["']--pass(?:word)?["']\s*,\s*["'])([^\s"']+)""")
+# The same key test anywhere in a line: query strings, inline tables.
+INLINE_KV = re.compile(r"""(?<![\w.-])([\w.-]+)(["']?\s*[=:]\s*)("[^"]*"|'[^']*'|[^\s&;,"'}\])]+)""")
+# Fail-closed layer, box side only: each whitespace-separated piece of a line
+# (split around mask tokens) that never appears in the masked public tree is
+# masked, keys included. Only image references stay readable as they are.
+# Ceiling: a secret that equals a piece of the public template and isn't under
+# a secret-named key shows (it's public text, but it would show the value used).
+MASK_TOKEN = re.compile(r"(<<m:[0-9a-f]{6}>>)")
+IMAGE_LINE = re.compile(r"^\s*image:\s*[\w./:@-]+\s*$")
 RANDOMISH = re.compile(r"(?<![\w/+=-])[A-Za-z0-9+/_\-]{20,}={0,2}(?![\w/+=-])")
 
 # Under /helium, the only paths compared; everything else there is data.
@@ -84,40 +90,41 @@ def secret_key(key):
 class Masker:
     def __init__(self, key=None, vocab=None):
         self.key = key or os.urandom(16)
-        self.vocab = vocab  # words of the public tree; None = pattern rules only
+        self.vocab = vocab  # pieces of the masked public tree; None = pattern rules only
 
     def token(self, value):
         return "<<m:" + hmac.new(self.key, value.encode(), hashlib.sha256).hexdigest()[:6] + ">>"
+
+    def _value(self, v):
+        q = v[0] if len(v) >= 2 and v[0] in "\"'" and v[-1] == v[0] and v.count(v[0]) == 2 else ""
+        inner = v[1:-1] if q else v
+        return q + self.token(inner) + q if inner and not inner.startswith("<<m:") else v
 
     def line(self, line, box=False):
         m = KV.match(line)
         # A URL value keeps its user and host; URL_PASS masks its password.
         if m and secret_key(m.group(2)) and "://" not in m.group(4):
-            v = m.group(4)
-            q = v[0] if v and v[0] in "\"'" else ""
-            inner = v[1:-1] if q else v
-            if inner:
-                line = m.group(1) + m.group(2) + m.group(3) + q + self.token(inner) + q + m.group(5)
+            line = m.group(1) + m.group(2) + m.group(3) + self._value(m.group(4)) + m.group(5)
+        line = INLINE_KV.sub(lambda x: x.group(1) + x.group(2) + self._value(x.group(3))
+                             if secret_key(x.group(1)) and "://" not in x.group(3) else x.group(0), line)
         line = URL_PASS.sub(lambda x: x.group(1) + self.token(x.group(2)) + x.group(3), line)
         line = CLI_PASS.sub(lambda x: x.group(1) + self.token(x.group(2)), line)
         line = RANDOMISH.sub(lambda x: self.token(x.group(0)) if _randomish(x.group(0)) else x.group(0), line)
-        if box and self.vocab is not None:
-            # A key=value line keeps its key: keys name settings, values hold secrets.
-            m = KV.match(line)
-            head, rest = (line[:m.end(3)], line[m.end(3):]) if m else ("", line)
-            line = head + WORD.sub(lambda x: x.group(0) if self._known(x.group(0)) else self.token(x.group(0)), rest)
+        if box and self.vocab is not None and not IMAGE_LINE.match(line):
+            line = re.sub(r"\S+", lambda x: "".join(
+                p if not p or MASK_TOKEN.fullmatch(p) or p in self.vocab else self.token(p)
+                for p in MASK_TOKEN.split(x.group(0))), line)
         return line
 
-    def _known(self, w):
-        return w.startswith("<<m:") or w in self.vocab or bool(SAFE_WORD.fullmatch(w))
-
     def learn(self, tree):
-        """Use every word in the tree's text files as the known vocabulary."""
+        """Every piece of the tree's text files, masked as the tree side is, is known."""
         self.vocab = set()
         for rel in files_under(pathlib.Path(tree)):
             text, _ = _read(pathlib.Path(tree) / rel)
             if text is not None:
-                self.vocab |= set(WORD.findall(text))
+                for line in self.text(text):
+                    for run in line.split():
+                        self.vocab.update(MASK_TOKEN.split(run))
 
     def text(self, text, box=False):
         return [self.line(l, box) for l in text.splitlines()]
@@ -232,6 +239,9 @@ def env_text(env, masker):
 
 
 def write_env(path, env):
+    for k, v in env.items():  # one value per line: a newline would add a variable
+        if re.search(r"[\r\n\0]", k + v):
+            raise ValueError(f"{k}: value holds a line break or NUL; refusing to write it")
     path = pathlib.Path(path)
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     os.fchmod(fd, 0o600)  # an existing file keeps its old mode otherwise
@@ -274,8 +284,13 @@ class _Literals:
     TOKEN = re.compile(r"""\s*(?:(?P<str>"(?:[^"\\\n]|\\.)*")|(?P<num>-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)"""
                        r"""|(?P<bang>![01])\b|(?P<void>void 0)\b|(?P<id>[A-Za-z_$][\w$]*)|(?P<p>[{}\[\]:,()]))""")
 
+    MAX_DEPTH = 64
+
     def __init__(self, text):
-        self.text, self.pos = text, 0
+        self.text, self.pos, self.depth = text, 0, 0
+
+    def peek(self, punct):
+        return re.compile(r"\s*" + re.escape(punct)).match(self.text, self.pos) is not None
 
     def next(self):
         m = self.TOKEN.match(self.text, self.pos)
@@ -291,6 +306,14 @@ class _Literals:
 
     def value(self, params):
         kind, tok = self.next()
+        if tok in "{[" and kind == "p":
+            self.depth += 1
+            if self.depth > self.MAX_DEPTH:
+                raise ValueError("payload nested too deep")
+            try:
+                return self._container(tok, params)
+            finally:
+                self.depth -= 1
         if kind in ("str", "num"):
             return json.loads(tok)
         if kind == "bang":
@@ -303,6 +326,9 @@ class _Literals:
             if tok in params:
                 return _Param(tok)
             raise ValueError(f"unknown name {tok!r}")
+        raise ValueError(f"unexpected {tok!r}")
+
+    def _container(self, tok, params):
         if tok == "{":
             out = {}
             kind, tok = self.next()
@@ -321,7 +347,7 @@ class _Literals:
         if tok == "[":
             out = []
             while True:
-                if self.text[self.pos:].lstrip().startswith("]"):
+                if self.peek("]"):
                     self.next()
                     return out
                 out.append(self.value(params))
@@ -330,10 +356,9 @@ class _Literals:
                     return out
                 if tok != ",":
                     raise ValueError(f"expected ',' or ']', got {tok!r}")
-        raise ValueError(f"unexpected {tok!r}")
 
 
-def _resolve(v, args):
+def _resolve(v, args):  # depth is bounded by _Literals.MAX_DEPTH
     if isinstance(v, _Param):
         return args.get(v.name)
     if isinstance(v, dict):
@@ -344,25 +369,36 @@ def _resolve(v, args):
 
 
 def nuxt_config(html):
-    """The publicRuntimeConfig in a generated index.html, read as data."""
-    m = re.search(r"<script>window\.__NUXT__=function\(([\w$,]*)\)\{return", html)
+    """The publicRuntimeConfig in a generated index.html, read as data.
+
+    Accepts the shapes Nuxt 2 writes: `function(params){return{...}}(args)`,
+    the same wrapped in parentheses, or a plain object literal.
+    """
+    m = re.search(r"<script>window\.__NUXT__=(\(?)", html)
     if not m:
         raise ValueError("no window.__NUXT__ payload")
-    params = [p for p in m.group(1).split(",") if p]
     r = _Literals(html)
     r.pos = m.end()
-    body = r.value(set(params))
-    for punct in "}(":
-        r.expect(punct)
-    values = []
-    while not r.text[r.pos:].lstrip().startswith(")"):
-        values.append(r.value(set()))
-        if not r.text[r.pos:].lstrip().startswith(")"):
-            r.expect(",")
-    r.expect(")")
-    if not re.match(r"\s*;?\s*</script>", r.text[r.pos:]):
+    fn = re.compile(r"function\(([\w$,]*)\)\{return\s*").match(html, r.pos)
+    if fn:
+        params = [p for p in fn.group(1).split(",") if p]
+        r.pos = fn.end()
+        body = r.value(set(params))
+        for punct in "}(":
+            r.expect(punct)
+        values = []
+        while not r.peek(")"):
+            values.append(r.value(set()))
+            if not r.peek(")"):
+                r.expect(",")
+        r.expect(")")
+        config = _resolve(body, dict(zip(params, values)))
+    else:
+        config = r.value(set())
+    if m.group(1):
+        r.expect(")")
+    if not re.compile(r"\s*;?\s*</script>").match(html, r.pos):
         raise ValueError("trailing code after the payload")
-    config = _resolve(body, dict(zip(params, values)))
     if not isinstance(config, dict) or not isinstance(config.get("config"), dict):
         raise ValueError("payload has no config object")
     return config["config"]
