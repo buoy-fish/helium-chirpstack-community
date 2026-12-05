@@ -10,7 +10,9 @@ src=$root/build/src
 "$root/ci/apply.sh" "$@"
 
 echo "== box config"
-SRC=$src python3 "$root/ci/test_box_config.py" -v
+# python:3.12 for tomllib (macOS's stock python3 is 3.9).
+docker run --rm -v "$root":/w:ro -e SRC=/w/build/src python:3.12-slim \
+  python3 /w/ci/test_box_config.py -v
 
 echo "== backend: compile + unit tests (incl. Access shim)"
 # JDK 21 = build.gradle's sourceCompatibility. The image runs on upstream's JRE.

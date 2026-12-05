@@ -829,7 +829,7 @@ index 8ffad66..f1d4318 100644
          # Quality of service level
          #
 diff --git a/chirpstack/configuration/helium/configuration.properties b/chirpstack/configuration/helium/configuration.properties
-index 60ea070..e4870a3 100644
+index 60ea070..1f9e6c1 100644
 --- a/chirpstack/configuration/helium/configuration.properties
 +++ b/chirpstack/configuration/helium/configuration.properties
 @@ -26,8 +26,8 @@ helium.transfer.enable=true
@@ -855,15 +855,6 @@ index 60ea070..e4870a3 100644
  ## Helium GPRC
  helium.grpc.enable=true
  helium.grpc.skf.enable=true
-@@ -147,7 +152,7 @@ helium.billing.vat=2000
- # there are 9 possible messages. 0 = no message
- # here is an example for France configuration in the European Union
- #helium.billing.vat.country=ZZ,0,0;FR,2000,0;DE,0,1;BE,0,1;EL,0,1;LT,0,1;PT,0,1;BG,0,1;ES,0,1;LU,0,1;RO,0,1;CZ,0,1;HU,0,1;SI,0,1;DK,0,1;HR,0,1;MT,0,1;SK,0,1;IT,0,1;NL,0,1;FI,0,1;EE,0,1;CY,0,1;AT,0,1;SE,0,1;IE,0,1;LV,0,1;PL,0,1
--# +Allemagne, +Autriche, +Belgique, +Bulgarie, +Chypre, +Croatie, +Danemark, +Espagne, +Estonie, +Finlande, +Grèce, +Hongrie, +Irlande, +Italie, +Lettonie, +Lituanie, +Luxembourg, +Malte, +Pays-Bas, +Pologne, +Portugal, +République tchèque, +Roumanie, +Slovénie, +Slovaquie et +Suède.
-+# +Allemagne, +Autriche, +Belgique, +Bulgarie, +Chypre, +Croatie, +Danemark, +Espagne, +Estonie, +Finlande, +Grï¿½ce, +Hongrie, +Irlande, +Italie, +Lettonie, +Lituanie, +Luxembourg, +Malte, +Pays-Bas, +Pologne, +Portugal, +Rï¿½publique tchï¿½que, +Roumanie, +Slovï¿½nie, +Slovaquie et +Suï¿½de.
- #helium.billing.vat.message1=TVA autoliquidee
- 
- # Invoice the recovered non identified traffic after analysis (NCE / more costly in CPU)
 diff --git a/chirpstack/configuration/mosquitto/acl.conf b/chirpstack/configuration/mosquitto/acl.conf
 new file mode 100644
 index 0000000..a5378a3

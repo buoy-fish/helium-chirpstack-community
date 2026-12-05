@@ -31,7 +31,7 @@ index bda806a..2e118cd 100644
  
  
 diff --git a/nuxt/console/pages/front/login.vue b/nuxt/console/pages/front/login.vue
-index 1aa5c2d..45e534e 100644
+index 1aa5c2d..7ae463c 100644
 --- a/nuxt/console/pages/front/login.vue
 +++ b/nuxt/console/pages/front/login.vue
 @@ -190,11 +190,36 @@ export default Vue.extend({
@@ -58,7 +58,7 @@ index 1aa5c2d..45e534e 100644
 +            if ( resp != null && resp.data != null && resp.data.consoleBearer ) {
 +                // store BOTH tokens exactly as password login does — the SPA
 +                // talks to chirpstack directly with chirpstackBearer
-+                let chBearer = resp.data.chirpstackBearer;
++                let chBearer = resp.data.chirpstackBearer || '';
 +                this.$store.commit('setChirpstackBearer', chBearer);
 +                localStorage.setItem("token", chBearer);
 +                this.$store.commit('setConsoleBearer', resp.data.consoleBearer);
@@ -208,7 +208,7 @@ index cef5b13..4cb0f69 100644
              description = "Authenticate on back-end and in chirpstack, get both token",
 diff --git a/src/main/java/eu/heliumiot/console/service/AccessJwtVerifier.java b/src/main/java/eu/heliumiot/console/service/AccessJwtVerifier.java
 new file mode 100644
-index 0000000..640ae5e
+index 0000000..56bf90a
 --- /dev/null
 +++ b/src/main/java/eu/heliumiot/console/service/AccessJwtVerifier.java
 @@ -0,0 +1,101 @@
@@ -305,7 +305,7 @@ index 0000000..640ae5e
 +            if (email == null || email.isBlank()) {
 +                throw new InvalidAccessJwt("Access JWT carries no email (service token?)");
 +            }
-+            return email.toLowerCase();
++            return email.toLowerCase(java.util.Locale.ROOT);
 +        } catch (InvalidAccessJwt e) {
 +            throw e;
 +        } catch (Exception e) {
@@ -315,10 +315,10 @@ index 0000000..640ae5e
 +}
 diff --git a/src/main/java/eu/heliumiot/console/service/AccessShimService.java b/src/main/java/eu/heliumiot/console/service/AccessShimService.java
 new file mode 100644
-index 0000000..2427aa5
+index 0000000..af4de7b
 --- /dev/null
 +++ b/src/main/java/eu/heliumiot/console/service/AccessShimService.java
-@@ -0,0 +1,87 @@
+@@ -0,0 +1,90 @@
 +package eu.heliumiot.console.service;
 +
 +import java.security.Key;
@@ -401,8 +401,11 @@ index 0000000..2427aa5
 +                id.userid(), roles, exp, id.signingKey());
 +        // The user's console id IS their ChirpStack user UUID (helium_user.userid
 +        // == chirpstack user.id), so the same id mints the ChirpStack token.
-+        String chirpstackBearer = ChirpstackBearerMinter.mint(
-+                id.userid(), exp, chirpstackApiSecret);
++        // No secret configured = no ChirpStack token (jjwt rejects an empty
++        // key); the console session still works, ChirpStack views need a login.
++        String chirpstackBearer = (chirpstackApiSecret == null || chirpstackApiSecret.isBlank())
++                ? null
++                : ChirpstackBearerMinter.mint(id.userid(), exp, chirpstackApiSecret);
 +        return new ExchangeResult(consoleBearer, chirpstackBearer, id.admin());
 +    }
 +}
@@ -788,10 +791,10 @@ index 0000000..60c437e
 +}
 diff --git a/src/test/java/eu/heliumiot/console/service/AccessShimServiceTest.java b/src/test/java/eu/heliumiot/console/service/AccessShimServiceTest.java
 new file mode 100644
-index 0000000..afdb963
+index 0000000..6e1cf3d
 --- /dev/null
 +++ b/src/test/java/eu/heliumiot/console/service/AccessShimServiceTest.java
-@@ -0,0 +1,115 @@
+@@ -0,0 +1,130 @@
 +package eu.heliumiot.console.service;
 +
 +import io.jsonwebtoken.Claims;
@@ -905,6 +908,21 @@ index 0000000..afdb963
 +        assertEquals("chirpstack", c.getIssuer());
 +        assertEquals("uuid-jameson", c.getSubject());
 +        assertEquals("user", c.get("typ"));
++    }
++
++    @Test
++    void withoutAChirpstackSecretTheWalkInStillIssuesAConsoleSession() throws Exception {
++        // Upstream's configuration.properties has no chirpstack.api.secret, and
++        // jjwt refuses an empty HMAC key: the walk-in must degrade, not 400.
++        shim = new AccessShimService(verifier, users, TTL, "");
++        when(verifier.verifiedEmail("access-jwt")).thenReturn("jameson@buoy.fish");
++        when(users.findActiveByEmail("jameson@buoy.fish"))
++                .thenReturn(new AccessShimService.ConsoleIdentity("uuid-jameson", MEMBER_KEY, false));
++
++        AccessShimService.ExchangeResult r = shim.exchangeForConsoleBearer("access-jwt");
++
++        assertEquals("uuid-jameson", subjectOf(r.consoleBearer()));
++        assertNull(r.chirpstackBearer());
 +    }
 +}
 diff --git a/src/test/java/eu/heliumiot/console/service/AccessShimUsersTest.java b/src/test/java/eu/heliumiot/console/service/AccessShimUsersTest.java

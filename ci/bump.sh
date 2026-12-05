@@ -19,11 +19,12 @@ if [ "$new" = "$old" ]; then
   echo "already at $UPSTREAM_REPO@${old:0:7}"
   exit 2
 fi
-sed -i.bak "s/^UPSTREAM_REF=.*/UPSTREAM_REF=$new/" "$root/UPSTREAM" && rm "$root/UPSTREAM.bak"
-
-if "$root/ci/apply.sh" "$new"; then
-  "$root/ci/refresh.sh" "$new" >/dev/null
-  echo "pin ${old:0:7} -> ${new:0:7}; patches re-cut"
-else
-  exit 3
-fi
+# Apply first, so a clone failure or an unknown ref never moves the pin.
+rc=0; "$root/ci/apply.sh" "$new" || rc=$?
+case $rc in
+  0|3) sed -i.bak "s/^UPSTREAM_REF=.*/UPSTREAM_REF=$new/" "$root/UPSTREAM" && rm "$root/UPSTREAM.bak" ;;
+  *) exit "$rc" ;;
+esac
+[ "$rc" = 3 ] && exit 3
+"$root/ci/refresh.sh" "$new" >/dev/null
+echo "pin ${old:0:7} -> ${new:0:7}; patches re-cut"

@@ -22,7 +22,7 @@ index b939af8..ba1b821 100644
      dcbalanceEndpoint:(process.env.API_HOST || '')+'/console/1.0/tenant/balance',
      signupEndpoint:(process.env.API_HOST || '')+'/console/1.0/sign/up',
 diff --git a/nuxt/console/pages/front/login.vue b/nuxt/console/pages/front/login.vue
-index 45e534e..861f511 100644
+index 7ae463c..1542574 100644
 --- a/nuxt/console/pages/front/login.vue
 +++ b/nuxt/console/pages/front/login.vue
 @@ -196,6 +196,15 @@ export default Vue.extend({
