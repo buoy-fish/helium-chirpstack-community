@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jtbuffmire <jameson@buffmire.com>
 Date: Fri, 4 Dec 2026 18:25:32 -0800
-Subject: [PATCH 2/4] front build: npm instead of yarn
+Subject: [PATCH 2/5] front build: npm instead of yarn
 
 Upstream ships package-lock.json but its Makefile and lint scripts still call yarn.
 

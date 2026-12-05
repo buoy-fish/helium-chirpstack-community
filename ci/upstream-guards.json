@@ -1,0 +1,42 @@
+{
+  "scheduled": [
+    "eu.heliumiot.console.mqtt.MqttHeliumListener.autoReconnect @Scheduled(fixedDelayString=\"${helium.mqtt.reconnect.scanPeriod}\",initialDelay=30_000)",
+    "eu.heliumiot.console.mqtt.MqttLoRaListener.autoReconnect @Scheduled(fixedDelayString=\"${helium.mqtt.reconnect.scanPeriod}\",initialDelay=30_000)",
+    "eu.heliumiot.console.mqtt.MqttLoRaListener.cleanDedupCache @Scheduled(fixedDelayString=\"${helium.mqtt.dedup.scanPeriod}\",initialDelay=120_000)",
+    "eu.heliumiot.console.mqtt.MqttLoRaListener.processJoinAcceptQueue @Scheduled(fixedDelay=20)",
+    "eu.heliumiot.console.mqtt.MqttLoRaListener.processQueues @Scheduled(fixedDelay=20)",
+    "eu.heliumiot.console.mqtt.MqttSender.autoReconnect @Scheduled(fixedDelayString=\"${helium.mqtt.reconnect.scanPeriod}\",initialDelay=30_000)",
+    "eu.heliumiot.console.redis.RedisDeviceEventStreamListener.ListenOnRedisStreamEvent @Scheduled(fixedRateString=\"${spring.data.redis.metaRefreshRate}\",initialDelay=1_000)",
+    "eu.heliumiot.console.redis.RedisDeviceFrameStreamListener.ListenOnRedisStreamMeta @Scheduled(fixedRateString=\"${spring.data.redis.metaRefreshRate}\",initialDelay=2_000)",
+    "eu.heliumiot.console.service.HeliumDeviceCacheService.cacheStatus @Scheduled(fixedRateString=\"${logging.cache.fixedrate}\",initialDelay=63_000)",
+    "eu.heliumiot.console.service.HeliumDeviceService.deviceActivityJob @Scheduled(fixedRateString=\"${helium.device.activation.scanPeriod}\",initialDelay=120_000)",
+    "eu.heliumiot.console.service.HeliumDeviceService.resyncOnce @Scheduled(fixedRate=3600_000,initialDelay=55_000)",
+    "eu.heliumiot.console.service.HeliumDeviceService.scanDeletedDevicesJob @Scheduled(fixedRateString=\"${helium.device.deleted.scanPeriod}\",initialDelay=30_000)",
+    "eu.heliumiot.console.service.HeliumDeviceService.scanNewDevicesJob @Scheduled(fixedRateString=\"${helium.device.new.scanPeriod}\",initialDelay=5_000)",
+    "eu.heliumiot.console.service.HeliumDeviceStatService.cacheFlush @Scheduled(fixedRate=900_000,initialDelay=900_000)",
+    "eu.heliumiot.console.service.HeliumDeviceStatService.cacheStatus @Scheduled(fixedRateString=\"${logging.cache.fixedrate}\",initialDelay=62_000)",
+    "eu.heliumiot.console.service.HeliumOuiDcService.updateDcBalance @Scheduled(fixedDelay=900_000,initialDelay=5_000)",
+    "eu.heliumiot.console.service.HeliumTenantService.asyncRouteRegistration @Scheduled(fixedRateString=\"${helium.tenant.routeregistration.scanPeriod}\",initialDelay=15_000)",
+    "eu.heliumiot.console.service.HeliumTenantService.asyncTenantDeletion @Scheduled(fixedRateString=\"${helium.tenant.removedeleted.scanPeriod}\",initialDelay=15_000)",
+    "eu.heliumiot.console.service.HeliumTenantService.asyncUnknownDeviceReport @Scheduled(fixedRate=3_600_000L,initialDelay=3_600_000L)",
+    "eu.heliumiot.console.service.HeliumTenantService.backgroundTenantReactivation @Scheduled(fixedRateString=\"${helium.tenant.activation.scanPeriod}\",initialDelay=40_000)",
+    "eu.heliumiot.console.service.HeliumTenantSetupService.cacheStatus @Scheduled(fixedRateString=\"${logging.cache.fixedrate}\",initialDelay=60_000)",
+    "eu.heliumiot.console.service.HeliumTenantStatService.clean_stat_tables @Scheduled(fixedRate=86_400_000,initialDelay=1_080_000)",
+    "eu.heliumiot.console.service.NovaService.flushDelayedEuisUpdate @Scheduled(fixedRateString=\"${helium.nova.publish.delayed.scanPeriod}\",initialDelay=15_000)",
+    "eu.heliumiot.console.service.NovaService.flushDelayedSessionUpdate @Scheduled(fixedDelayString=\"${helium.nova.publish.delayed.scanPeriod}\",initialDelay=120_000)",
+    "eu.heliumiot.console.service.NovaService.initialRouteAndSessionRefresh @Scheduled(fixedDelay=120_000,initialDelay=180_000)",
+    "eu.heliumiot.console.service.NovaService.initialRouteCheck @Scheduled(fixedDelay=120_000,initialDelay=300_000)",
+    "eu.heliumiot.console.service.PrometeusService.backgroundLogStatsUpdate @Scheduled(fixedRateString=\"${helium.prometeus.logPeriod}\",initialDelay=30_000)",
+    "eu.heliumiot.console.service.PrometeusService.backgroundPrometeusStatsUpdate @Scheduled(fixedRateString=\"${helium.prometeus.scanPeriod}\",initialDelay=1_000)",
+    "eu.heliumiot.console.service.TransactionService.initTransactionVATParam @Scheduled(fixedRate=86_400_000,initialDelay=2_000)",
+    "eu.heliumiot.console.service.TransactionService.scanStripeTransactionJob @Scheduled(fixedRateString=\"${helium.transaction.intent.upd.scanPeriod}\",initialDelay=5_000)",
+    "eu.heliumiot.console.service.UserService.cleanUsers @Scheduled(fixedDelay=600_000,initialDelay=2_000)"
+  ],
+  "chirpstack_deletes": [
+    "eu.heliumiot.console.chirpstack.ChirpstackApiAccess.<class> -> DeviceService/Delete",
+    "eu.heliumiot.console.service.HeliumTenantService.clearMigrationApiKey -> InternalService/Delete",
+    "eu.heliumiot.console.service.HeliumTenantService.deleteTenant -> TenantService/Delete",
+    "eu.heliumiot.console.service.UserService.deleteOneUser -> UserService/Delete",
+    "eu.heliumiot.console.service.UserService.userSignupConfirmation -> TenantService/Delete"
+  ]
+}

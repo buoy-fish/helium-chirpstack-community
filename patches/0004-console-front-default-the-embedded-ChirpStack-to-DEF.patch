@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jtbuffmire <jameson@buffmire.com>
 Date: Fri, 4 Dec 2026 18:25:32 -0800
-Subject: [PATCH 4/4] console front: default the embedded ChirpStack to
+Subject: [PATCH 4/5] console front: default the embedded ChirpStack to
  DEFAULT_TENANT_ID
 
 Seeds localStorage tenantId on a fresh session so a multi-tenant user lands on our tenant, not the first by name. Empty = stock.
