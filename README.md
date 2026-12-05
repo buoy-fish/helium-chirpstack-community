@@ -10,6 +10,9 @@ holds no copy of upstream's source.
 - `ci/run.sh`: the whole check (Docker needed). Applies the patches into
   `build/src`, checks the box config, runs the backend unit tests, builds the
   Nuxt front and the console image.
+- `ci/build-front.sh`: builds the front with a given env file (also used by `run.sh`).
+- `ci/box_config_diff.py`: run on the box; compares its config with the
+  patched tree, secrets masked.
 
 ## How an upgrade flows
 
@@ -19,10 +22,41 @@ holds no copy of upstream's source.
    touches prod data (migrations, JPA entities, image versions).
 2. **Patch checks** run on that PR. Red means stop.
 3. A human merges these bump PRs until the pipeline has proven itself.
-4. Deploy: push the image, rehearse on the box against last night's dump, cut
-   over, then `post-deploy-check`. **(Not built yet.)**
+4. A merge to `packaging` runs the same checks, then pushes the tested image
+   (see Deploying). Rolling it out to the box is a human step with a rehearsal
+   first; nothing deploys automatically.
 
 Run a bump by hand with `ci/bump.sh [sha]`, or dispatch the workflow with a `ref`.
+
+## Deploying
+
+**Console image.** Each push to `packaging` pushes
+`ghcr.io/buoy-fish/hcc-console:<packaging sha>` and `:packaging`. The run
+summary gives the digest: pin that in the box's compose file (service
+`helium`), never the moving tag. The image holds only public code; the real
+`configuration.properties` is mounted on the box. Its labels name the
+packaging commit and the upstream pin.
+
+**Front.** The Nuxt front bakes its config in at build time (hostnames,
+default tenant, map key), so it's built on the box, from the same packaging
+commit, ahead of any window:
+
+```sh
+git clone -b packaging https://github.com/buoy-fish/helium-chirpstack-community hcc
+cd hcc && git checkout <packaging sha>   # the commit whose image you pin
+ci/apply.sh
+sudo python3 ci/box_config_diff.py --write-front-env /root/hcc-front.env > box-config-report.md
+sudo ci/build-front.sh /root/hcc-front.env "build/front-$(git rev-parse --short HEAD).tgz"
+```
+
+`box_config_diff.py` compares `/helium` (compose files, `configuration/`,
+`cli/`) with the patched tree. It masks secret-looking values, and on the box
+side anything the public tree never says, with a per-run HMAC, so equal values
+still compare equal. It compares credential files but never prints them. It also reads the values the running front was built with
+from `/helium/front/index.html` and, with `--write-front-env`, writes them to
+a 0600 file for `build-front.sh`, which checks that the new front carries each
+of them. Read the report before sharing it: see the script's docstring for
+what masking can miss.
 
 ## When a patch stops applying
 

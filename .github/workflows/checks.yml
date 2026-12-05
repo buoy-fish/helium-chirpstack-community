@@ -4,6 +4,11 @@ name: Patch checks
 # the console's unit tests (incl. the Access shim), and builds the front and
 # the console image. A bump PR whose patches no longer apply, or whose new
 # upstream breaks our config or tests, goes red here. No prod data, no secrets.
+#
+# On packaging, the same run then pushes the tested image to
+# ghcr.io/buoy-fish/hcc-console:<packaging sha> (and :packaging). The box
+# pins it by digest. The image holds only public code: the real config is
+# mounted on the box.
 on:
   pull_request:
   push:
@@ -15,15 +20,53 @@ on:
 permissions:
   contents: read
 
+# Publishes (push) have their own group and are never cancelled, so a manual
+# run on packaging can't kill one. A later push replaces a still-pending one:
+# the newest packaging commit always gets its image.
 concurrency:
-  group: checks-${{ github.ref }}
-  cancel-in-progress: true
+  group: checks-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 jobs:
   checks:
+    if: github.event_name != 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - name: Apply, check, test, build
         run: ci/run.sh
+
+  publish:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/packaging'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      # No token left in .git/config: ci/run.sh runs upstream's build code.
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Apply, check, test, build
+        run: ci/run.sh
+      - name: Push the tested image
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          img=ghcr.io/buoy-fish/hcc-console
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker tag hcc-console:ci "$img:$GITHUB_SHA"
+          docker tag hcc-console:ci "$img:packaging"
+          docker push -q "$img:$GITHUB_SHA"
+          docker push -q "$img:packaging"
+          docker logout ghcr.io
+          digest=$(docker image inspect "$img:$GITHUB_SHA" --format '{{index .RepoDigests 0}}')
+          {
+            echo "### Console image"
+            echo
+            echo "\`$digest\`"
+            echo
+            echo "packaging \`$GITHUB_SHA\`. Pin this digest in /helium/docker-compose.yml (service helium)."
+          } >> "$GITHUB_STEP_SUMMARY"
