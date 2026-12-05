@@ -1,0 +1,5 @@
+# The upstream commit our patches/ apply to. Sourced by ci/*.sh, read by the
+# repo-sync monitor (pinned_ref). Moved by .github/workflows/bump.yml (monthly)
+# or by hand with ci/bump.sh.
+UPSTREAM_REPO=disk91/helium-chirpstack-community
+UPSTREAM_REF=b31a2945ca35a9f20b62678113f61b26b2b1f184

@@ -1,0 +1,92 @@
+name: Upstream bump
+
+# Once a month: move UPSTREAM to disk91's HEAD, re-cut patches/ against it, and
+# open a PR. Patch checks then decide. If a patch no longer applies, the PR is
+# still opened (red) so the drift is loud, not silent.
+on:
+  schedule:
+    - cron: "17 14 1 * *" # 1st of the month, 7:17 am America/Mazatlan
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "upstream commit to pin (default: disk91 HEAD)"
+        required: false
+
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write # to dispatch checks.yml on the bump branch
+
+concurrency:
+  group: upstream-bump
+  cancel-in-progress: false
+
+jobs:
+  bump:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: packaging
+
+      - name: Move the pin and re-cut the patches
+        id: bump
+        env:
+          REF: ${{ inputs.ref }}
+        run: |
+          . ./UPSTREAM
+          echo "old=$UPSTREAM_REF" >> "$GITHUB_OUTPUT"
+          rc=0; ci/bump.sh ${REF:+"$REF"} || rc=$?
+          case $rc in
+            0) echo "applies=yes" >> "$GITHUB_OUTPUT" ;;
+            2) echo "skip=1" >> "$GITHUB_OUTPUT"; exit 0 ;;
+            3) echo "applies=no" >> "$GITHUB_OUTPUT" ;;
+            *) exit "$rc" ;;
+          esac
+          . ./UPSTREAM
+          echo "new=$UPSTREAM_REF" >> "$GITHUB_OUTPUT"
+
+      - name: Open the bump PR
+        if: steps.bump.outputs.skip != '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OLD: ${{ steps.bump.outputs.old }}
+          NEW: ${{ steps.bump.outputs.new }}
+          APPLIES: ${{ steps.bump.outputs.applies }}
+        run: |
+          branch="bump/upstream-${NEW:0:7}"
+          if [ -n "$(gh pr list --head "$branch" --state open --json number -q '.[].number')" ]; then
+            echo "PR for $branch already open"; exit 0
+          fi
+          src=build/src
+          {
+            echo "Moves the disk91 pin \`${OLD:0:7}\` → \`${NEW:0:7}\`."
+            echo
+            if [ "$APPLIES" = yes ]; then
+              echo "All patches apply; \`patches/\` re-cut against the new base. **Patch checks** decide the rest."
+            else
+              echo "> [!WARNING]"
+              echo "> A patch no longer applies. Locally: \`ci/apply.sh\`, resolve in \`build/src\`, \`git am --continue\`, then \`ci/refresh.sh\` and push to this branch."
+            fi
+            echo
+            echo "### Touches prod data (rehearse on the box before deploying)"
+            echo '```'
+            git -C "$src" diff --stat=100 "$OLD" "$NEW" -- src/main/java/db/migration src/main/java/eu/heliumiot/console/jpa | tail -20
+            git -C "$src" diff "$OLD" "$NEW" -- chirpstack/docker-compose.yml | grep -E '^[-+] +image:' || true
+            echo '```'
+            echo "JPA runs \`ddl-auto=update\` on boot and ChirpStack migrates its own schema on a version change."
+            echo
+            echo "### Upstream commits"
+            git -C "$src" log --format='- %h %s' "$OLD..$NEW" | head -100
+          } > "$RUNNER_TEMP/body.md"
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git add UPSTREAM patches
+          git commit -q -m "Bump disk91 upstream to ${NEW:0:7}"
+          git push -q -f origin "$branch"
+          gh pr create --base packaging --head "$branch" \
+            --title "Bump disk91 upstream to ${NEW:0:7}" --body-file "$RUNNER_TEMP/body.md"
+          gh workflow run checks.yml --ref "$branch"

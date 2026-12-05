@@ -1,0 +1,43 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jtbuffmire <jameson@buffmire.com>
+Date: Fri, 4 Dec 2026 18:25:32 -0800
+Subject: [PATCH 4/4] console front: default the embedded ChirpStack to
+ DEFAULT_TENANT_ID
+
+Seeds localStorage tenantId on a fresh session so a multi-tenant user lands on our tenant, not the first by name. Empty = stock.
+
+diff --git a/nuxt/console/nuxt.config.js b/nuxt/console/nuxt.config.js
+index b939af8..ba1b821 100644
+--- a/nuxt/console/nuxt.config.js
++++ b/nuxt/console/nuxt.config.js
+@@ -9,6 +9,10 @@ export default {
+   publicRuntimeConfig: {
+     apiHost:process.env.API_HOST || '',
+     chirpstackHost:(process.env.CHIRPSTACK_HOST || '' )+'/' || '/',
++    // Tenant the embedded ChirpStack UI should default to on a fresh session
++    // (empty = no default, i.e. stock behaviour). Set via DEFAULT_TENANT_ID at
++    // build time so the id is never hardcoded into the public fork.
++    defaultTenant:process.env.DEFAULT_TENANT_ID || '',
+     consoleName:process.env.CONSOLE_NAME || 'HeliumConsole',
+     dcbalanceEndpoint:(process.env.API_HOST || '')+'/console/1.0/tenant/balance',
+     signupEndpoint:(process.env.API_HOST || '')+'/console/1.0/sign/up',
+diff --git a/nuxt/console/pages/front/login.vue b/nuxt/console/pages/front/login.vue
+index 45e534e..861f511 100644
+--- a/nuxt/console/pages/front/login.vue
++++ b/nuxt/console/pages/front/login.vue
+@@ -196,6 +196,15 @@ export default Vue.extend({
+         this.$store.commit('setConsoleBearer', '');
+         this.$store.commit('setUserAdmin',false);
+ 
++        // Default the embedded ChirpStack UI to our primary tenant on a fresh
++        // session. ChirpStack keeps the active tenant in localStorage['tenantId'];
++        // seeding it here (config-driven, never hardcoded) makes a clean
++        // walk-in/login land on the configured tenant instead of whatever
++        // ChirpStack sorts first. An existing selection is left untouched.
++        if (this.$config.defaultTenant && !localStorage.getItem('tenantId')) {
++            localStorage.setItem('tenantId', this.$config.defaultTenant);
++        }
++
+         // Cloudflare Access walk-in (buoy-services ADR-0002): behind the
+         // tunnel, every request carries Cf-Access-Jwt-Assertion — try
+         // exchanging it for a console session before showing the form.
