@@ -1,0 +1,956 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jtbuffmire <jameson@buffmire.com>
+Date: Fri, 4 Dec 2026 18:25:32 -0800
+Subject: [PATCH 1/4] console box: authenticated MQTT broker, Redis stream
+ tuning, data-dir ownership
+
+Broker binds 0.0.0.0:1883 with allow_anonymous false + password_file + ACL. Every internal client (ChirpStack, region backends, gateway bridges, console MqttLoRaListener, exporter) authenticates as chirpstack_internal / @MQTT_INTERNAL_PASSWORD@, substituted by makeiteasy.sh. password_file and acl.conf are bind-mounted so a container recreate keeps them (2026-06-12 outage).
+
+diff --git a/.gitignore b/.gitignore
+index a281dd4..709b06b 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -36,3 +36,6 @@ out/
+ ### VS Code ###
+ .vscode/
+ .DS_Store
++
++### Mosquitto secrets ###
++**/mosquitto/password_file
+diff --git a/chirpstack/configuration/chirpstack-gateway-bridge-as923-2/chirpstack-gateway-bridge.toml b/chirpstack/configuration/chirpstack-gateway-bridge-as923-2/chirpstack-gateway-bridge.toml
+index 3ed6f88..d248e7c 100644
+--- a/chirpstack/configuration/chirpstack-gateway-bridge-as923-2/chirpstack-gateway-bridge.toml
++++ b/chirpstack/configuration/chirpstack-gateway-bridge-as923-2/chirpstack-gateway-bridge.toml
+@@ -3,8 +3,8 @@
+ 
+ [integration.mqtt.auth.generic]
+ servers=["tcp://mosquitto:1883"]
+-username=""
+-password=""
++username="chirpstack_internal"
++password="@MQTT_INTERNAL_PASSWORD@"
+ 
+ [integration.mqtt]
+ event_topic_template="as923_2/gateway/{{ .GatewayID }}/event/{{ .EventType }}"
+diff --git a/chirpstack/configuration/chirpstack-gateway-bridge-as923-3/chirpstack-gateway-bridge.toml b/chirpstack/configuration/chirpstack-gateway-bridge-as923-3/chirpstack-gateway-bridge.toml
+index 83d597f..1cdc12a 100644
+--- a/chirpstack/configuration/chirpstack-gateway-bridge-as923-3/chirpstack-gateway-bridge.toml
++++ b/chirpstack/configuration/chirpstack-gateway-bridge-as923-3/chirpstack-gateway-bridge.toml
+@@ -3,8 +3,8 @@
+ 
+ [integration.mqtt.auth.generic]
+ servers=["tcp://mosquitto:1883"]
+-username=""
+-password=""
++username="chirpstack_internal"
++password="@MQTT_INTERNAL_PASSWORD@"
+ 
+ [integration.mqtt]
+ event_topic_template="as923_3/gateway/{{ .GatewayID }}/event/{{ .EventType }}"
+diff --git a/chirpstack/configuration/chirpstack-gateway-bridge-as923-4/chirpstack-gateway-bridge.toml b/chirpstack/configuration/chirpstack-gateway-bridge-as923-4/chirpstack-gateway-bridge.toml
+index d246d8e..6e0cc3e 100644
+--- a/chirpstack/configuration/chirpstack-gateway-bridge-as923-4/chirpstack-gateway-bridge.toml
++++ b/chirpstack/configuration/chirpstack-gateway-bridge-as923-4/chirpstack-gateway-bridge.toml
+@@ -3,8 +3,8 @@
+ 
+ [integration.mqtt.auth.generic]
+ servers=["tcp://mosquitto:1883"]
+-username=""
+-password=""
++username="chirpstack_internal"
++password="@MQTT_INTERNAL_PASSWORD@"
+ 
+ [integration.mqtt]
+ event_topic_template="as923_4/gateway/{{ .GatewayID }}/event/{{ .EventType }}"
+diff --git a/chirpstack/configuration/chirpstack-gateway-bridge-as923/chirpstack-gateway-bridge.toml b/chirpstack/configuration/chirpstack-gateway-bridge-as923/chirpstack-gateway-bridge.toml
+index a1a37d7..f6fa039 100644
+--- a/chirpstack/configuration/chirpstack-gateway-bridge-as923/chirpstack-gateway-bridge.toml
++++ b/chirpstack/configuration/chirpstack-gateway-bridge-as923/chirpstack-gateway-bridge.toml
+@@ -3,8 +3,8 @@
+ 
+ [integration.mqtt.auth.generic]
+ servers=["tcp://mosquitto:1883"]
+-username=""
+-password=""
++username="chirpstack_internal"
++password="@MQTT_INTERNAL_PASSWORD@"
+ 
+ [integration.mqtt]
+ event_topic_template="as923/gateway/{{ .GatewayID }}/event/{{ .EventType }}"
+diff --git a/chirpstack/configuration/chirpstack-gateway-bridge-au915-1/chirpstack-gateway-bridge.toml b/chirpstack/configuration/chirpstack-gateway-bridge-au915-1/chirpstack-gateway-bridge.toml
+index 6cbb2a5..c5ab8b3 100644
+--- a/chirpstack/configuration/chirpstack-gateway-bridge-au915-1/chirpstack-gateway-bridge.toml
++++ b/chirpstack/configuration/chirpstack-gateway-bridge-au915-1/chirpstack-gateway-bridge.toml
+@@ -3,8 +3,8 @@
+ 
+ [integration.mqtt.auth.generic]
+ servers=["tcp://mosquitto:1883"]
+-username=""
+-password=""
++username="chirpstack_internal"
++password="@MQTT_INTERNAL_PASSWORD@"
+ 
+ [integration.mqtt]
+ event_topic_template="au915_1/gateway/{{ .GatewayID }}/event/{{ .EventType }}"
+diff --git a/chirpstack/configuration/chirpstack-gateway-bridge-eu868/chirpstack-gateway-bridge.toml b/chirpstack/configuration/chirpstack-gateway-bridge-eu868/chirpstack-gateway-bridge.toml
+index a4d2dbf..3799f37 100644
+--- a/chirpstack/configuration/chirpstack-gateway-bridge-eu868/chirpstack-gateway-bridge.toml
++++ b/chirpstack/configuration/chirpstack-gateway-bridge-eu868/chirpstack-gateway-bridge.toml
+@@ -3,8 +3,8 @@
+ 
+ [integration.mqtt.auth.generic]
+ servers=["tcp://mosquitto:1883"]
+-username=""
+-password=""
++username="chirpstack_internal"
++password="@MQTT_INTERNAL_PASSWORD@"
+ 
+ [integration.mqtt]
+ event_topic_template="eu868/gateway/{{ .GatewayID }}/event/{{ .EventType }}"
+diff --git a/chirpstack/configuration/chirpstack-gateway-bridge-in865/chirpstack-gateway-bridge.toml b/chirpstack/configuration/chirpstack-gateway-bridge-in865/chirpstack-gateway-bridge.toml
+index c0bd6a4..0c52aed 100644
+--- a/chirpstack/configuration/chirpstack-gateway-bridge-in865/chirpstack-gateway-bridge.toml
++++ b/chirpstack/configuration/chirpstack-gateway-bridge-in865/chirpstack-gateway-bridge.toml
+@@ -3,8 +3,8 @@
+ 
+ [integration.mqtt.auth.generic]
+ servers=["tcp://mosquitto:1883"]
+-username=""
+-password=""
++username="chirpstack_internal"
++password="@MQTT_INTERNAL_PASSWORD@"
+ 
+ [integration.mqtt]
+ event_topic_template="in865/gateway/{{ .GatewayID }}/event/{{ .EventType }}"
+diff --git a/chirpstack/configuration/chirpstack-gateway-bridge-kr920/chirpstack-gateway-bridge.toml b/chirpstack/configuration/chirpstack-gateway-bridge-kr920/chirpstack-gateway-bridge.toml
+index c785cbc..f9730c8 100644
+--- a/chirpstack/configuration/chirpstack-gateway-bridge-kr920/chirpstack-gateway-bridge.toml
++++ b/chirpstack/configuration/chirpstack-gateway-bridge-kr920/chirpstack-gateway-bridge.toml
+@@ -3,8 +3,8 @@
+ 
+ [integration.mqtt.auth.generic]
+ servers=["tcp://mosquitto:1883"]
+-username=""
+-password=""
++username="chirpstack_internal"
++password="@MQTT_INTERNAL_PASSWORD@"
+ 
+ [integration.mqtt]
+ event_topic_template="kr920/gateway/{{ .GatewayID }}/event/{{ .EventType }}"
+diff --git a/chirpstack/configuration/chirpstack-gateway-bridge-us915/chirpstack-gateway-bridge.toml b/chirpstack/configuration/chirpstack-gateway-bridge-us915/chirpstack-gateway-bridge.toml
+index 070eafc..9d80082 100644
+--- a/chirpstack/configuration/chirpstack-gateway-bridge-us915/chirpstack-gateway-bridge.toml
++++ b/chirpstack/configuration/chirpstack-gateway-bridge-us915/chirpstack-gateway-bridge.toml
+@@ -3,8 +3,8 @@
+ 
+ [integration.mqtt.auth.generic]
+ servers=["tcp://mosquitto:1883"]
+-username=""
+-password=""
++username="chirpstack_internal"
++password="@MQTT_INTERNAL_PASSWORD@"
+ 
+ [integration.mqtt]
+ event_topic_template="us915_1/gateway/{{ .GatewayID }}/event/{{ .EventType }}"
+diff --git a/chirpstack/configuration/chirpstack/chirpstack.toml b/chirpstack/configuration/chirpstack/chirpstack.toml
+index 0c4b216..641ed7d 100644
+--- a/chirpstack/configuration/chirpstack/chirpstack.toml
++++ b/chirpstack/configuration/chirpstack/chirpstack.toml
+@@ -129,6 +129,8 @@
+   [integration.mqtt]
+     server="tcp://$MQTT_BROKER_HOST:1883/"
+     json=true
++    username="chirpstack_internal"
++    password="@MQTT_INTERNAL_PASSWORD@"
+ 
+ [gateway]
+   allow_unknown_gateways=true
+diff --git a/chirpstack/configuration/chirpstack/region_as923.toml b/chirpstack/configuration/chirpstack/region_as923.toml
+index f416de9..67cd152 100644
+--- a/chirpstack/configuration/chirpstack/region_as923.toml
++++ b/chirpstack/configuration/chirpstack/region_as923.toml
+@@ -37,10 +37,10 @@
+         server="tcp://$MQTT_BROKER_HOST:1883"
+ 
+         # Connect with the given username (optional)
+-        username=""
++        username="chirpstack_internal"
+ 
+         # Connect with the given password (optional)
+-        password=""
++        password="@MQTT_INTERNAL_PASSWORD@"
+ 
+         # Quality of service level
+         #
+diff --git a/chirpstack/configuration/chirpstack/region_as923_2.toml b/chirpstack/configuration/chirpstack/region_as923_2.toml
+index b9ed07f..0e31e90 100644
+--- a/chirpstack/configuration/chirpstack/region_as923_2.toml
++++ b/chirpstack/configuration/chirpstack/region_as923_2.toml
+@@ -37,10 +37,10 @@
+         server="tcp://$MQTT_BROKER_HOST:1883"
+ 
+         # Connect with the given username (optional)
+-        username=""
++        username="chirpstack_internal"
+ 
+         # Connect with the given password (optional)
+-        password=""
++        password="@MQTT_INTERNAL_PASSWORD@"
+ 
+         # Quality of service level
+         #
+diff --git a/chirpstack/configuration/chirpstack/region_as923_3.toml b/chirpstack/configuration/chirpstack/region_as923_3.toml
+index 730bc97..39d2a0f 100644
+--- a/chirpstack/configuration/chirpstack/region_as923_3.toml
++++ b/chirpstack/configuration/chirpstack/region_as923_3.toml
+@@ -37,10 +37,10 @@
+         server="tcp://$MQTT_BROKER_HOST:1883"
+ 
+         # Connect with the given username (optional)
+-        username=""
++        username="chirpstack_internal"
+ 
+         # Connect with the given password (optional)
+-        password=""
++        password="@MQTT_INTERNAL_PASSWORD@"
+ 
+         # Quality of service level
+         #
+diff --git a/chirpstack/configuration/chirpstack/region_as923_4.toml b/chirpstack/configuration/chirpstack/region_as923_4.toml
+index 2b9e1cf..cdcdff4 100644
+--- a/chirpstack/configuration/chirpstack/region_as923_4.toml
++++ b/chirpstack/configuration/chirpstack/region_as923_4.toml
+@@ -37,10 +37,10 @@
+         server="tcp://$MQTT_BROKER_HOST:1883"
+ 
+         # Connect with the given username (optional)
+-        username=""
++        username="chirpstack_internal"
+ 
+         # Connect with the given password (optional)
+-        password=""
++        password="@MQTT_INTERNAL_PASSWORD@"
+ 
+         # Quality of service level
+         #
+diff --git a/chirpstack/configuration/chirpstack/region_au915_0.toml b/chirpstack/configuration/chirpstack/region_au915_0.toml
+index 5bb1683..204a80a 100644
+--- a/chirpstack/configuration/chirpstack/region_au915_0.toml
++++ b/chirpstack/configuration/chirpstack/region_au915_0.toml
+@@ -37,10 +37,10 @@
+         server="tcp://$MQTT_BROKER_HOST:1883"
+ 
+         # Connect with the given username (optional)
+-        username=""
++        username="chirpstack_internal"
+ 
+         # Connect with the given password (optional)
+-        password=""
++        password="@MQTT_INTERNAL_PASSWORD@"
+ 
+         # Quality of service level
+         #
+diff --git a/chirpstack/configuration/chirpstack/region_au915_1.toml b/chirpstack/configuration/chirpstack/region_au915_1.toml
+index eef2cf5..4da2a08 100644
+--- a/chirpstack/configuration/chirpstack/region_au915_1.toml
++++ b/chirpstack/configuration/chirpstack/region_au915_1.toml
+@@ -37,10 +37,10 @@
+         server="tcp://$MQTT_BROKER_HOST:1883"
+ 
+         # Connect with the given username (optional)
+-        username=""
++        username="chirpstack_internal"
+ 
+         # Connect with the given password (optional)
+-        password=""
++        password="@MQTT_INTERNAL_PASSWORD@"
+ 
+         # Quality of service level
+         #
+diff --git a/chirpstack/configuration/chirpstack/region_au915_2.toml b/chirpstack/configuration/chirpstack/region_au915_2.toml
+index 07e8eff..c87d00d 100644
+--- a/chirpstack/configuration/chirpstack/region_au915_2.toml
++++ b/chirpstack/configuration/chirpstack/region_au915_2.toml
+@@ -37,10 +37,10 @@
+         server="tcp://$MQTT_BROKER_HOST:1883"
+ 
+         # Connect with the given username (optional)
+-        username=""
++        username="chirpstack_internal"
+ 
+         # Connect with the given password (optional)
+-        password=""
++        password="@MQTT_INTERNAL_PASSWORD@"
+ 
+         # Quality of service level
+         #
+diff --git a/chirpstack/configuration/chirpstack/region_au915_3.toml b/chirpstack/configuration/chirpstack/region_au915_3.toml
+index a7ee4ff..dbcd32d 100644
+--- a/chirpstack/configuration/chirpstack/region_au915_3.toml
++++ b/chirpstack/configuration/chirpstack/region_au915_3.toml
+@@ -37,10 +37,10 @@
+         server="tcp://$MQTT_BROKER_HOST:1883"
+ 
+         # Connect with the given username (optional)
+-        username=""
++        username="chirpstack_internal"
+ 
+         # Connect with the given password (optional)
+-        password=""
++        password="@MQTT_INTERNAL_PASSWORD@"
+ 
+         # Quality of service level
+         #
+diff --git a/chirpstack/configuration/chirpstack/region_au915_4.toml b/chirpstack/configuration/chirpstack/region_au915_4.toml
+index a9a2c12..1d5988c 100644
+--- a/chirpstack/configuration/chirpstack/region_au915_4.toml
++++ b/chirpstack/configuration/chirpstack/region_au915_4.toml
+@@ -37,10 +37,10 @@
+         server="tcp://$MQTT_BROKER_HOST:1883"
+ 
+         # Connect with the given username (optional)
+-        username=""
++        username="chirpstack_internal"
+ 
+         # Connect with the given password (optional)
+-        password=""
++        password="@MQTT_INTERNAL_PASSWORD@"
+ 
+         # Quality of service level
+         #
+diff --git a/chirpstack/configuration/chirpstack/region_au915_5.toml b/chirpstack/configuration/chirpstack/region_au915_5.toml
+index 4ae2467..751f668 100644
+--- a/chirpstack/configuration/chirpstack/region_au915_5.toml
++++ b/chirpstack/configuration/chirpstack/region_au915_5.toml
+@@ -37,10 +37,10 @@
+         server="tcp://$MQTT_BROKER_HOST:1883"
+ 
+         # Connect with the given username (optional)
+-        username=""
++        username="chirpstack_internal"
+ 
+         # Connect with the given password (optional)
+-        password=""
++        password="@MQTT_INTERNAL_PASSWORD@"
+ 
+         # Quality of service level
+         #
+diff --git a/chirpstack/configuration/chirpstack/region_au915_6.toml b/chirpstack/configuration/chirpstack/region_au915_6.toml
+index 8f4e0f6..a5bfb33 100644
+--- a/chirpstack/configuration/chirpstack/region_au915_6.toml
++++ b/chirpstack/configuration/chirpstack/region_au915_6.toml
+@@ -37,10 +37,10 @@
+         server="tcp://$MQTT_BROKER_HOST:1883"
+ 
+         # Connect with the given username (optional)
+-        username=""
++        username="chirpstack_internal"
+ 
+         # Connect with the given password (optional)
+-        password=""
++        password="@MQTT_INTERNAL_PASSWORD@"
+ 
+         # Quality of service level
+         #
+diff --git a/chirpstack/configuration/chirpstack/region_au915_7.toml b/chirpstack/configuration/chirpstack/region_au915_7.toml
+index c99aca2..f339006 100644
+--- a/chirpstack/configuration/chirpstack/region_au915_7.toml
++++ b/chirpstack/configuration/chirpstack/region_au915_7.toml
+@@ -37,10 +37,10 @@
+         server="tcp://$MQTT_BROKER_HOST:1883"
+ 
+         # Connect with the given username (optional)
+-        username=""
++        username="chirpstack_internal"
+ 
+         # Connect with the given password (optional)
+-        password=""
++        password="@MQTT_INTERNAL_PASSWORD@"
+ 
+         # Quality of service level
+         #
+diff --git a/chirpstack/configuration/chirpstack/region_cn470_0.toml b/chirpstack/configuration/chirpstack/region_cn470_0.toml
+index dcf6e89..7b49711 100644
+--- a/chirpstack/configuration/chirpstack/region_cn470_0.toml
++++ b/chirpstack/configuration/chirpstack/region_cn470_0.toml
+@@ -37,10 +37,10 @@
+         server="tcp://$MQTT_BROKER_HOST:1883"
+ 
+         # Connect with the given username (optional)
+-        username=""
++        username="chirpstack_internal"
+ 
+         # Connect with the given password (optional)
+-        password=""
++        password="@MQTT_INTERNAL_PASSWORD@"
+ 
+         # Quality of service level
+         #
+diff --git a/chirpstack/configuration/chirpstack/region_cn470_1.toml b/chirpstack/configuration/chirpstack/region_cn470_1.toml
+index e51c950..4ade130 100644
+--- a/chirpstack/configuration/chirpstack/region_cn470_1.toml
++++ b/chirpstack/configuration/chirpstack/region_cn470_1.toml
+@@ -37,10 +37,10 @@
+         server="tcp://$MQTT_BROKER_HOST:1883"
+ 
+         # Connect with the given username (optional)
+-        username=""
++        username="chirpstack_internal"
+ 
+         # Connect with the given password (optional)
+-        password=""
++        password="@MQTT_INTERNAL_PASSWORD@"
+ 
+         # Quality of service level
+         #
+diff --git a/chirpstack/configuration/chirpstack/region_cn470_10.toml b/chirpstack/configuration/chirpstack/region_cn470_10.toml
+index 1196a98..37fcaef 100644
+--- a/chirpstack/configuration/chirpstack/region_cn470_10.toml
++++ b/chirpstack/configuration/chirpstack/region_cn470_10.toml
+@@ -37,10 +37,10 @@
+         server="tcp://$MQTT_BROKER_HOST:1883"
+ 
+         # Connect with the given username (optional)
+-        username=""
++        username="chirpstack_internal"
+ 
+         # Connect with the given password (optional)
+-        password=""
++        password="@MQTT_INTERNAL_PASSWORD@"
+ 
+         # Quality of service level
+         #
+diff --git a/chirpstack/configuration/chirpstack/region_cn470_11.toml b/chirpstack/configuration/chirpstack/region_cn470_11.toml
+index 132ba4d..c057261 100644
+--- a/chirpstack/configuration/chirpstack/region_cn470_11.toml
++++ b/chirpstack/configuration/chirpstack/region_cn470_11.toml
+@@ -37,10 +37,10 @@
+         server="tcp://$MQTT_BROKER_HOST:1883"
+ 
+         # Connect with the given username (optional)
+-        username=""
++        username="chirpstack_internal"
+ 
+         # Connect with the given password (optional)
+-        password=""
++        password="@MQTT_INTERNAL_PASSWORD@"
+ 
+         # Quality of service level
+         #
+diff --git a/chirpstack/configuration/chirpstack/region_cn470_2.toml b/chirpstack/configuration/chirpstack/region_cn470_2.toml
+index 1a9e450..8e529cb 100644
+--- a/chirpstack/configuration/chirpstack/region_cn470_2.toml
++++ b/chirpstack/configuration/chirpstack/region_cn470_2.toml
+@@ -37,10 +37,10 @@
+         server="tcp://$MQTT_BROKER_HOST:1883"
+ 
+         # Connect with the given username (optional)
+-        username=""
++        username="chirpstack_internal"
+ 
+         # Connect with the given password (optional)
+-        password=""
++        password="@MQTT_INTERNAL_PASSWORD@"
+ 
+         # Quality of service level
+         #
+diff --git a/chirpstack/configuration/chirpstack/region_cn470_3.toml b/chirpstack/configuration/chirpstack/region_cn470_3.toml
+index de8ac00..33bb478 100644
+--- a/chirpstack/configuration/chirpstack/region_cn470_3.toml
++++ b/chirpstack/configuration/chirpstack/region_cn470_3.toml
+@@ -37,10 +37,10 @@
+         server="tcp://$MQTT_BROKER_HOST:1883"
+ 
+         # Connect with the given username (optional)
+-        username=""
++        username="chirpstack_internal"
+ 
+         # Connect with the given password (optional)
+-        password=""
++        password="@MQTT_INTERNAL_PASSWORD@"
+ 
+         # Quality of service level
+         #
+diff --git a/chirpstack/configuration/chirpstack/region_cn470_4.toml b/chirpstack/configuration/chirpstack/region_cn470_4.toml
+index fb1c76b..579465c 100644
+--- a/chirpstack/configuration/chirpstack/region_cn470_4.toml
++++ b/chirpstack/configuration/chirpstack/region_cn470_4.toml
+@@ -37,10 +37,10 @@
+         server="tcp://$MQTT_BROKER_HOST:1883"
+ 
+         # Connect with the given username (optional)
+-        username=""
++        username="chirpstack_internal"
+ 
+         # Connect with the given password (optional)
+-        password=""
++        password="@MQTT_INTERNAL_PASSWORD@"
+ 
+         # Quality of service level
+         #
+diff --git a/chirpstack/configuration/chirpstack/region_cn470_5.toml b/chirpstack/configuration/chirpstack/region_cn470_5.toml
+index 2b09fd5..e50213c 100644
+--- a/chirpstack/configuration/chirpstack/region_cn470_5.toml
++++ b/chirpstack/configuration/chirpstack/region_cn470_5.toml
+@@ -37,10 +37,10 @@
+         server="tcp://$MQTT_BROKER_HOST:1883"
+ 
+         # Connect with the given username (optional)
+-        username=""
++        username="chirpstack_internal"
+ 
+         # Connect with the given password (optional)
+-        password=""
++        password="@MQTT_INTERNAL_PASSWORD@"
+ 
+         # Quality of service level
+         #
+diff --git a/chirpstack/configuration/chirpstack/region_cn470_6.toml b/chirpstack/configuration/chirpstack/region_cn470_6.toml
+index 0ac76af..ba4ff0d 100644
+--- a/chirpstack/configuration/chirpstack/region_cn470_6.toml
++++ b/chirpstack/configuration/chirpstack/region_cn470_6.toml
+@@ -37,10 +37,10 @@
+         server="tcp://$MQTT_BROKER_HOST:1883"
+ 
+         # Connect with the given username (optional)
+-        username=""
++        username="chirpstack_internal"
+ 
+         # Connect with the given password (optional)
+-        password=""
++        password="@MQTT_INTERNAL_PASSWORD@"
+ 
+         # Quality of service level
+         #
+diff --git a/chirpstack/configuration/chirpstack/region_cn470_7.toml b/chirpstack/configuration/chirpstack/region_cn470_7.toml
+index 07c02db..03cadfa 100644
+--- a/chirpstack/configuration/chirpstack/region_cn470_7.toml
++++ b/chirpstack/configuration/chirpstack/region_cn470_7.toml
+@@ -37,10 +37,10 @@
+         server="tcp://$MQTT_BROKER_HOST:1883"
+ 
+         # Connect with the given username (optional)
+-        username=""
++        username="chirpstack_internal"
+ 
+         # Connect with the given password (optional)
+-        password=""
++        password="@MQTT_INTERNAL_PASSWORD@"
+ 
+         # Quality of service level
+         #
+diff --git a/chirpstack/configuration/chirpstack/region_cn470_8.toml b/chirpstack/configuration/chirpstack/region_cn470_8.toml
+index 405615f..97d3dde 100644
+--- a/chirpstack/configuration/chirpstack/region_cn470_8.toml
++++ b/chirpstack/configuration/chirpstack/region_cn470_8.toml
+@@ -37,10 +37,10 @@
+         server="tcp://$MQTT_BROKER_HOST:1883"
+ 
+         # Connect with the given username (optional)
+-        username=""
++        username="chirpstack_internal"
+ 
+         # Connect with the given password (optional)
+-        password=""
++        password="@MQTT_INTERNAL_PASSWORD@"
+ 
+         # Quality of service level
+         #
+diff --git a/chirpstack/configuration/chirpstack/region_cn470_9.toml b/chirpstack/configuration/chirpstack/region_cn470_9.toml
+index 40bce4a..2c4e434 100644
+--- a/chirpstack/configuration/chirpstack/region_cn470_9.toml
++++ b/chirpstack/configuration/chirpstack/region_cn470_9.toml
+@@ -37,10 +37,10 @@
+         server="tcp://$MQTT_BROKER_HOST:1883"
+ 
+         # Connect with the given username (optional)
+-        username=""
++        username="chirpstack_internal"
+ 
+         # Connect with the given password (optional)
+-        password=""
++        password="@MQTT_INTERNAL_PASSWORD@"
+ 
+         # Quality of service level
+         #
+diff --git a/chirpstack/configuration/chirpstack/region_cn779.toml b/chirpstack/configuration/chirpstack/region_cn779.toml
+index 2b6b3d9..0fabe92 100644
+--- a/chirpstack/configuration/chirpstack/region_cn779.toml
++++ b/chirpstack/configuration/chirpstack/region_cn779.toml
+@@ -37,10 +37,10 @@
+         server="tcp://$MQTT_BROKER_HOST:1883"
+ 
+         # Connect with the given username (optional)
+-        username=""
++        username="chirpstack_internal"
+ 
+         # Connect with the given password (optional)
+-        password=""
++        password="@MQTT_INTERNAL_PASSWORD@"
+ 
+         # Quality of service level
+         #
+diff --git a/chirpstack/configuration/chirpstack/region_eu433.toml b/chirpstack/configuration/chirpstack/region_eu433.toml
+index 8902302..eea06b7 100644
+--- a/chirpstack/configuration/chirpstack/region_eu433.toml
++++ b/chirpstack/configuration/chirpstack/region_eu433.toml
+@@ -37,10 +37,10 @@
+         server="tcp://$MQTT_BROKER_HOST:1883"
+ 
+         # Connect with the given username (optional)
+-        username=""
++        username="chirpstack_internal"
+ 
+         # Connect with the given password (optional)
+-        password=""
++        password="@MQTT_INTERNAL_PASSWORD@"
+ 
+         # Quality of service level
+         #
+diff --git a/chirpstack/configuration/chirpstack/region_eu868.toml b/chirpstack/configuration/chirpstack/region_eu868.toml
+index be5ff68..9a1a05d 100644
+--- a/chirpstack/configuration/chirpstack/region_eu868.toml
++++ b/chirpstack/configuration/chirpstack/region_eu868.toml
+@@ -37,10 +37,10 @@
+         server="tcp://$MQTT_BROKER_HOST:1883"
+ 
+         # Connect with the given username (optional)
+-        username=""
++        username="chirpstack_internal"
+ 
+         # Connect with the given password (optional)
+-        password=""
++        password="@MQTT_INTERNAL_PASSWORD@"
+ 
+         # Quality of service level
+         #
+diff --git a/chirpstack/configuration/chirpstack/region_in865.toml b/chirpstack/configuration/chirpstack/region_in865.toml
+index 05d68d0..ef6be22 100644
+--- a/chirpstack/configuration/chirpstack/region_in865.toml
++++ b/chirpstack/configuration/chirpstack/region_in865.toml
+@@ -37,10 +37,10 @@
+         server="tcp://$MQTT_BROKER_HOST:1883"
+ 
+         # Connect with the given username (optional)
+-        username=""
++        username="chirpstack_internal"
+ 
+         # Connect with the given password (optional)
+-        password=""
++        password="@MQTT_INTERNAL_PASSWORD@"
+ 
+         # Quality of service level
+         #
+diff --git a/chirpstack/configuration/chirpstack/region_ism2400.toml b/chirpstack/configuration/chirpstack/region_ism2400.toml
+index d8573cd..f65fe87 100644
+--- a/chirpstack/configuration/chirpstack/region_ism2400.toml
++++ b/chirpstack/configuration/chirpstack/region_ism2400.toml
+@@ -37,10 +37,10 @@
+         server="tcp://$MQTT_BROKER_HOST:1883"
+ 
+         # Connect with the given username (optional)
+-        username=""
++        username="chirpstack_internal"
+ 
+         # Connect with the given password (optional)
+-        password=""
++        password="@MQTT_INTERNAL_PASSWORD@"
+ 
+         # Quality of service level
+         #
+diff --git a/chirpstack/configuration/chirpstack/region_kr920.toml b/chirpstack/configuration/chirpstack/region_kr920.toml
+index 0d0da56..89d1aac 100644
+--- a/chirpstack/configuration/chirpstack/region_kr920.toml
++++ b/chirpstack/configuration/chirpstack/region_kr920.toml
+@@ -37,10 +37,10 @@
+         server="tcp://$MQTT_BROKER_HOST:1883"
+ 
+         # Connect with the given username (optional)
+-        username=""
++        username="chirpstack_internal"
+ 
+         # Connect with the given password (optional)
+-        password=""
++        password="@MQTT_INTERNAL_PASSWORD@"
+ 
+         # Quality of service level
+         #
+diff --git a/chirpstack/configuration/chirpstack/region_ru864.toml b/chirpstack/configuration/chirpstack/region_ru864.toml
+index d587c03..21ad750 100644
+--- a/chirpstack/configuration/chirpstack/region_ru864.toml
++++ b/chirpstack/configuration/chirpstack/region_ru864.toml
+@@ -37,10 +37,10 @@
+         server="tcp://$MQTT_BROKER_HOST:1883"
+ 
+         # Connect with the given username (optional)
+-        username=""
++        username="chirpstack_internal"
+ 
+         # Connect with the given password (optional)
+-        password=""
++        password="@MQTT_INTERNAL_PASSWORD@"
+ 
+         # Quality of service level
+         #
+diff --git a/chirpstack/configuration/chirpstack/region_us915_0.toml b/chirpstack/configuration/chirpstack/region_us915_0.toml
+index 7e1075e..2284185 100644
+--- a/chirpstack/configuration/chirpstack/region_us915_0.toml
++++ b/chirpstack/configuration/chirpstack/region_us915_0.toml
+@@ -37,10 +37,10 @@
+         server="tcp://$MQTT_BROKER_HOST:1883"
+ 
+         # Connect with the given username (optional)
+-        username=""
++        username="chirpstack_internal"
+ 
+         # Connect with the given password (optional)
+-        password=""
++        password="@MQTT_INTERNAL_PASSWORD@"
+ 
+         # Quality of service level
+         #
+diff --git a/chirpstack/configuration/chirpstack/region_us915_1.toml b/chirpstack/configuration/chirpstack/region_us915_1.toml
+index 0586b45..9af9156 100644
+--- a/chirpstack/configuration/chirpstack/region_us915_1.toml
++++ b/chirpstack/configuration/chirpstack/region_us915_1.toml
+@@ -37,10 +37,10 @@
+         server="tcp://$MQTT_BROKER_HOST:1883"
+ 
+         # Connect with the given username (optional)
+-        username=""
++        username="chirpstack_internal"
+ 
+         # Connect with the given password (optional)
+-        password=""
++        password="@MQTT_INTERNAL_PASSWORD@"
+ 
+         # Quality of service level
+         #
+diff --git a/chirpstack/configuration/chirpstack/region_us915_2.toml b/chirpstack/configuration/chirpstack/region_us915_2.toml
+index b8ddcbf..0f2a043 100644
+--- a/chirpstack/configuration/chirpstack/region_us915_2.toml
++++ b/chirpstack/configuration/chirpstack/region_us915_2.toml
+@@ -37,10 +37,10 @@
+         server="tcp://$MQTT_BROKER_HOST:1883"
+ 
+         # Connect with the given username (optional)
+-        username=""
++        username="chirpstack_internal"
+ 
+         # Connect with the given password (optional)
+-        password=""
++        password="@MQTT_INTERNAL_PASSWORD@"
+ 
+         # Quality of service level
+         #
+diff --git a/chirpstack/configuration/chirpstack/region_us915_3.toml b/chirpstack/configuration/chirpstack/region_us915_3.toml
+index e6eb911..354f552 100644
+--- a/chirpstack/configuration/chirpstack/region_us915_3.toml
++++ b/chirpstack/configuration/chirpstack/region_us915_3.toml
+@@ -37,10 +37,10 @@
+         server="tcp://$MQTT_BROKER_HOST:1883"
+ 
+         # Connect with the given username (optional)
+-        username=""
++        username="chirpstack_internal"
+ 
+         # Connect with the given password (optional)
+-        password=""
++        password="@MQTT_INTERNAL_PASSWORD@"
+ 
+         # Quality of service level
+         #
+diff --git a/chirpstack/configuration/chirpstack/region_us915_4.toml b/chirpstack/configuration/chirpstack/region_us915_4.toml
+index 9213e78..5debd92 100644
+--- a/chirpstack/configuration/chirpstack/region_us915_4.toml
++++ b/chirpstack/configuration/chirpstack/region_us915_4.toml
+@@ -37,10 +37,10 @@
+         server="tcp://$MQTT_BROKER_HOST:1883"
+ 
+         # Connect with the given username (optional)
+-        username=""
++        username="chirpstack_internal"
+ 
+         # Connect with the given password (optional)
+-        password=""
++        password="@MQTT_INTERNAL_PASSWORD@"
+ 
+         # Quality of service level
+         #
+diff --git a/chirpstack/configuration/chirpstack/region_us915_5.toml b/chirpstack/configuration/chirpstack/region_us915_5.toml
+index bbdd353..717f9dc 100644
+--- a/chirpstack/configuration/chirpstack/region_us915_5.toml
++++ b/chirpstack/configuration/chirpstack/region_us915_5.toml
+@@ -37,10 +37,10 @@
+         server="tcp://$MQTT_BROKER_HOST:1883"
+ 
+         # Connect with the given username (optional)
+-        username=""
++        username="chirpstack_internal"
+ 
+         # Connect with the given password (optional)
+-        password=""
++        password="@MQTT_INTERNAL_PASSWORD@"
+ 
+         # Quality of service level
+         #
+diff --git a/chirpstack/configuration/chirpstack/region_us915_6.toml b/chirpstack/configuration/chirpstack/region_us915_6.toml
+index 38bc25b..80b8048 100644
+--- a/chirpstack/configuration/chirpstack/region_us915_6.toml
++++ b/chirpstack/configuration/chirpstack/region_us915_6.toml
+@@ -37,10 +37,10 @@
+         server="tcp://$MQTT_BROKER_HOST:1883"
+ 
+         # Connect with the given username (optional)
+-        username=""
++        username="chirpstack_internal"
+ 
+         # Connect with the given password (optional)
+-        password=""
++        password="@MQTT_INTERNAL_PASSWORD@"
+ 
+         # Quality of service level
+         #
+diff --git a/chirpstack/configuration/chirpstack/region_us915_7.toml b/chirpstack/configuration/chirpstack/region_us915_7.toml
+index 8ffad66..f1d4318 100644
+--- a/chirpstack/configuration/chirpstack/region_us915_7.toml
++++ b/chirpstack/configuration/chirpstack/region_us915_7.toml
+@@ -37,10 +37,10 @@
+         server="tcp://$MQTT_BROKER_HOST:1883"
+ 
+         # Connect with the given username (optional)
+-        username=""
++        username="chirpstack_internal"
+ 
+         # Connect with the given password (optional)
+-        password=""
++        password="@MQTT_INTERNAL_PASSWORD@"
+ 
+         # Quality of service level
+         #
+diff --git a/chirpstack/configuration/helium/configuration.properties b/chirpstack/configuration/helium/configuration.properties
+index 60ea070..1f9e6c1 100644
+--- a/chirpstack/configuration/helium/configuration.properties
++++ b/chirpstack/configuration/helium/configuration.properties
+@@ -26,8 +26,8 @@ helium.transfer.enable=true
+ 
+ # MQTT
+ mqtt.server=tcp://mosquitto:1883
+-mqtt.login=
+-mqtt.password=
++mqtt.login=chirpstack_internal
++mqtt.password=@MQTT_INTERNAL_PASSWORD@
+ mqtt.id=
+ 
+ ## PostgreSQL
+@@ -46,6 +46,11 @@ spring.data.redis.timeout=60000
+ spring.data.redis.consumerGroup=cgroup_10
+ spring.data.redis.consumer=consumer_0
+ 
++# Redis stream tuning - limit logs and reduce spam
++spring.data.redis.stream.maxlen=1000
++spring.data.redis.stream.consumer.backoff.ms=1000
++spring.data.redis.stream.consumer.enabled=true
++
+ ## Helium GPRC
+ helium.grpc.enable=true
+ helium.grpc.skf.enable=true
+diff --git a/chirpstack/configuration/mosquitto/acl.conf b/chirpstack/configuration/mosquitto/acl.conf
+new file mode 100644
+index 0000000..a5378a3
+--- /dev/null
++++ b/chirpstack/configuration/mosquitto/acl.conf
+@@ -0,0 +1,7 @@
++# Internal user (chirpstack + gateway bridges) - full access
++user chirpstack_internal
++topic readwrite #
++
++# Node-RED tinkering user - full access to application data
++user nodered
++topic readwrite application/#
+diff --git a/chirpstack/configuration/mosquitto/mosquitto.conf b/chirpstack/configuration/mosquitto/mosquitto.conf
+index ff4e1a5..64bbe0f 100644
+--- a/chirpstack/configuration/mosquitto/mosquitto.conf
++++ b/chirpstack/configuration/mosquitto/mosquitto.conf
+@@ -1,5 +1,7 @@
+ listener 1883
+-allow_anonymous true
++allow_anonymous false
++password_file /mosquitto/config/password_file
++acl_file /mosquitto/config/acl.conf
+ persistent_client_expiration 15d
+ autosave_interval 120
+ persistence true
+diff --git a/chirpstack/docker-compose.yml b/chirpstack/docker-compose.yml
+index 656a223..e9a7e23 100644
+--- a/chirpstack/docker-compose.yml
++++ b/chirpstack/docker-compose.yml
+@@ -214,9 +214,14 @@ services:
+     image: eclipse-mosquitto:2
+     restart: unless-stopped
+     ports:
+-      - 127.0.0.1:1883:1883
++      - 0.0.0.0:1883:1883
+     volumes:
+       - /helium/configuration/mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf
++      # password_file + acl.conf were only in the container layer and vanished
++      # on recreate (2026-06-12 uplink outage: allow_anonymous false + missing
++      # pwfile = crash loop). Bind them so they survive future recreates.
++      - /helium/configuration/mosquitto/password_file:/mosquitto/config/password_file
++      - /helium/configuration/mosquitto/acl.conf:/mosquitto/config/acl.conf
+       - /helium/mosquitto:/mosquitto/data
+     logging: *logs
+ 
+@@ -252,7 +257,7 @@ services:
+   mosquitto_exporter:
+     image: sapcc/mosquitto-exporter:latest
+     restart: unless-stopped
+-    command: --endpoint tcp://mosquitto:1883
++    command: --endpoint tcp://mosquitto:1883 --user chirpstack_internal --pass @MQTT_INTERNAL_PASSWORD@
+     ports:
+       - 127.0.0.1:9101:9234
+     depends_on:
+diff --git a/makeiteasy.sh b/makeiteasy.sh
+index faf1d15..fa08d7d 100644
+--- a/makeiteasy.sh
++++ b/makeiteasy.sh
+@@ -332,6 +332,27 @@ if egrep "@DBPASSWORD@" /helium/configuration/postgresql/initdb/001-init-chirpst
+   sed -i "s/@DBPASSWORD@/$DBPASSWORD/g" /helium/configuration/helium/configuration.properties
+ fi
+ 
++if egrep "@MQTT_INTERNAL_PASSWORD@" /helium/configuration/chirpstack/chirpstack.toml > /dev/null ; then
++  cecho "Configuring MQTT authentication"
++  MQTT_INTERNAL_PASSWORD=`openssl rand -hex 24`
++  MQTT_NODERED_PASSWORD=`openssl rand -hex 24`
++  # Create hashed password file using mosquitto_passwd
++  docker run --rm eclipse-mosquitto:2 mosquitto_passwd -b -c /dev/stdout chirpstack_internal "$MQTT_INTERNAL_PASSWORD" > /helium/configuration/mosquitto/password_file
++  docker run --rm eclipse-mosquitto:2 mosquitto_passwd -b /dev/stdout nodered "$MQTT_NODERED_PASSWORD" >> /helium/configuration/mosquitto/password_file
++  # Replace placeholder in all config files: region backends (*.toml), the console app
++  # (configuration.properties), and mosquitto_exporter creds in docker-compose.yml (outside
++  # /helium/configuration). All internal MQTT clients share the chirpstack_internal user.
++  find /helium/configuration \( -name "*.toml" -o -name "*.properties" \) -exec sed -i "s/@MQTT_INTERNAL_PASSWORD@/$MQTT_INTERNAL_PASSWORD/g" {} +
++  sed -i "s/@MQTT_INTERNAL_PASSWORD@/$MQTT_INTERNAL_PASSWORD/g" /helium/docker-compose.yml
++  echo ""
++  cecho "MQTT credentials generated:"
++  echo "  Internal user: chirpstack_internal (auto-configured)"
++  echo "  Node-RED user: nodered"
++  echo "  Node-RED password: $MQTT_NODERED_PASSWORD"
++  echo "  >> Save this password now - it is not stored anywhere <<"
++  echo ""
++fi
++
+ if egrep "@CHIRPSECRET@" /helium/configuration/chirpstack/chirpstack.toml > /dev/null ; then
+   cecho "Configuring chirpstack"
+   getChirpSecret
+@@ -402,6 +423,11 @@ fi
+ 
+ 
+ # ready to run it !
++
++# Fix data directory permissions for containerized services
++# Grafana runs as UID 472, Prometheus runs as UID 65534 (nobody)
++chown -R 472:472 /helium/grafana/
++chown -R 65534:65534 /helium/prometheus/
+ cecho "Installation completed"
+ getPubKey
+ cd /helium

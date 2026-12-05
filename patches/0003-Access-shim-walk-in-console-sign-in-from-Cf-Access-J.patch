@@ -1,0 +1,1160 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jtbuffmire <jameson@buffmire.com>
+Date: Fri, 4 Dec 2026 18:25:32 -0800
+Subject: [PATCH 3/4] Access shim: walk-in console sign-in from
+ Cf-Access-Jwt-Assertion
+
+GET /console/1.0/sign/access verifies the Access JWT against the team JWKS and, match-only, mints the console + ChirpStack bearers for an existing user. buoy-services ADR-0002.
+
+diff --git a/build.gradle b/build.gradle
+index bda806a..2e118cd 100644
+--- a/build.gradle
++++ b/build.gradle
+@@ -41,6 +41,10 @@ dependencies {
+ 	implementation group: 'com.google.protobuf', name: 'protobuf-java-util', version: '3.25.8'
+ 	implementation group: 'org.bouncycastle', name: 'bcprov-jdk18on', version: '1.84'
+ 	implementation group: 'io.jsonwebtoken', name: 'jjwt-api', version: '0.13.0'
++	// Cloudflare Access Shim (ADR-0002): RS256 validation of
++	// Cf-Access-Jwt-Assertion against the team's remote JWKS. jjwt has no
++	// remote-JWKS support; Nimbus is what Spring Security wraps internally.
++	implementation group: 'com.nimbusds', name: 'nimbus-jose-jwt', version: '9.37.3'
+ 	implementation group: 'org.flywaydb', name: 'flyway-core', version: '12.10.0'
+ 	implementation group: 'com.stripe', name:'stripe-java', version:'29.5.0'
+ 	implementation group: 'org.apache.pdfbox', name:'pdfbox', version:'3.0.7'
+@@ -54,7 +58,7 @@ dependencies {
+ 	runtimeOnly group: 'io.jsonwebtoken', name: 'jjwt-impl', version: '0.13.0'
+ 	runtimeOnly group: 'io.jsonwebtoken', name: 'jjwt-jackson', version: '0.13.0'
+     runtimeOnly group: 'org.flywaydb', name: 'flyway-database-postgresql', version: '12.10.0'
+-    //testImplementation 'org.springframework.boot:spring-boot-starter-test'
++    testImplementation 'org.springframework.boot:spring-boot-starter-test'
+ }
+ 
+ 
+diff --git a/nuxt/console/pages/front/login.vue b/nuxt/console/pages/front/login.vue
+index 1aa5c2d..7ae463c 100644
+--- a/nuxt/console/pages/front/login.vue
++++ b/nuxt/console/pages/front/login.vue
+@@ -190,11 +190,36 @@ export default Vue.extend({
+             this.$router.push('/front/lostpass');
+         }
+     },
+-    mounted() {
++    async mounted() {
+         this.$store.commit('setChirpstackBearer', '');
+         localStorage.setItem('token', '');
+         this.$store.commit('setConsoleBearer', '');
+         this.$store.commit('setUserAdmin',false);
++
++        // Cloudflare Access walk-in (buoy-services ADR-0002): behind the
++        // tunnel, every request carries Cf-Access-Jwt-Assertion — try
++        // exchanging it for a console session before showing the form.
++        // 404 = cleared the wall but no console account (match-only);
++        // 403 = no/invalid Access JWT (e.g. local dev). Either way we
++        // fall back silently to the normal login form. Walk-in sessions
++        // carry no chirpstackBearer — only the chirpstack migration
++        // screen needs one; password login covers that case.
++        try {
++            const resp = await this.$axios.get((process.env.API_HOST || '')+'/console/1.0/sign/access');
++            if ( resp != null && resp.data != null && resp.data.consoleBearer ) {
++                // store BOTH tokens exactly as password login does — the SPA
++                // talks to chirpstack directly with chirpstackBearer
++                let chBearer = resp.data.chirpstackBearer || '';
++                this.$store.commit('setChirpstackBearer', chBearer);
++                localStorage.setItem("token", chBearer);
++                this.$store.commit('setConsoleBearer', resp.data.consoleBearer);
++                this.$store.commit('setUserAdmin', resp.data.admin);
++                await this.$auth.setUserToken(resp.data.consoleBearer);
++                this.$router.push('/front/');
++            }
++        } catch (err) {
++            // no walk-in available — normal login form
++        }
+     }
+ })
+ 
+diff --git a/src/main/java/eu/heliumiot/console/ConsoleConfig.java b/src/main/java/eu/heliumiot/console/ConsoleConfig.java
+index 4d86195..a91e49e 100644
+--- a/src/main/java/eu/heliumiot/console/ConsoleConfig.java
++++ b/src/main/java/eu/heliumiot/console/ConsoleConfig.java
+@@ -1055,4 +1055,66 @@ public class ConsoleConfig {
+         return heliumUserPurgeMaxDc;
+     }
+ 
++    // ==============================
++    // Cloudflare Access Shim (walk-in SSO, buoy-services ADR-0002)
++    // ==============================
++    @Value ("${helium.cf.access.team.domain.default}")
++    private String cfAccessTeamDomainDefault;
++
++    @Value ("${helium.cf.access.team.domain:}")
++    private String cfAccessTeamDomainExternal;
++
++    // JWKS host — its own knob, separate from the issuer (team.domain) above so
++    // the two can differ during a Cloudflare team-domain migration (iss on the
++    // old label, keys only on the new). Currently IDENTICAL — both buoy-fish,
++    // the rename being complete. See docs/HANDOFF-access-jwks-vs-iss.md.
++    @Value ("${helium.cf.access.jwks.domain.default}")
++    private String cfAccessJwksDomainDefault;
++
++    @Value ("${helium.cf.access.jwks.domain:}")
++    private String cfAccessJwksDomainExternal;
++
++    @Value ("${helium.cf.access.audience.default}")
++    private String cfAccessAudienceDefault;
++
++    @Value ("${helium.cf.access.audience:}")
++    private String cfAccessAudienceExternal;
++
++    @Value ("${helium.cf.access.session.ms.default}")
++    private long cfAccessSessionMsDefault;
++
++    @Value ("${helium.cf.access.session.ms:0}")
++    private long cfAccessSessionMsExternal;
++
++    // ChirpStack's api.secret (chirpstack.toml) — lets the Shim mint a
++    // ChirpStack user token for walk-in sessions (no password to run Login).
++    @Value ("${chirpstack.api.secret:}")
++    private String chirpstackApiSecret;
++
++    public String getChirpstackApiSecret() {
++        return chirpstackApiSecret;
++    }
++
++    public String getCfAccessTeamDomain() {
++        if (!cfAccessTeamDomainExternal.isEmpty()) return cfAccessTeamDomainExternal;
++        return cfAccessTeamDomainDefault;
++    }
++
++    /** Host serving the Access signing keys (JWKS) — see field comment; this
++     *  is intentionally NOT the same as the issuer/team domain. */
++    public String getCfAccessJwksDomain() {
++        if (!cfAccessJwksDomainExternal.isEmpty()) return cfAccessJwksDomainExternal;
++        return cfAccessJwksDomainDefault;
++    }
++
++    /** The Access application's aud tag; empty = Shim disabled. */
++    public String getCfAccessAudience() {
++        if (!cfAccessAudienceExternal.isEmpty()) return cfAccessAudienceExternal;
++        return cfAccessAudienceDefault;
++    }
++
++    public long getCfAccessSessionMs() {
++        if (cfAccessSessionMsExternal > 0) return cfAccessSessionMsExternal;
++        return cfAccessSessionMsDefault;
++    }
+ }
+diff --git a/src/main/java/eu/heliumiot/console/api/SignInUpApi.java b/src/main/java/eu/heliumiot/console/api/SignInUpApi.java
+index cef5b13..4cb0f69 100644
+--- a/src/main/java/eu/heliumiot/console/api/SignInUpApi.java
++++ b/src/main/java/eu/heliumiot/console/api/SignInUpApi.java
+@@ -55,6 +55,58 @@ public class SignInUpApi {
+     @Autowired
+     protected PrometeusService prometeusService;
+ 
++    @Autowired
++    protected eu.heliumiot.console.service.AccessShimService accessShimService;
++
++
++    @Operation(summary = "Cloudflare Access walk-in",
++            description = "Exchange the Cf-Access-Jwt-Assertion header (injected by"
++                    + " Cloudflare Access at the edge, buoy-services ADR-0002) for a"
++                    + " console bearer. Match-only: 404 when the verified email has no"
++                    + " console account — the login page then falls back to the normal"
++                    + " form. Walk-in sessions carry no chirpstack bearer (only the"
++                    + " chirpstack migration screen needs one; use password login for it).",
++            responses = {
++                    @ApiResponse(responseCode = "200", description= "Done", content = @Content(schema = @Schema(implementation = LoginRespItf.class))),
++                    @ApiResponse(responseCode = "403", description= "Forbidden", content = @Content(schema = @Schema(implementation = ActionResult.class))),
++                    @ApiResponse(responseCode = "404", description= "No console account", content = @Content(schema = @Schema(implementation = ActionResult.class)))
++            }
++    )
++    @RequestMapping(value="/access",
++            produces = MediaType.APPLICATION_JSON_VALUE,
++            method= RequestMethod.GET)
++    public ResponseEntity<?> requestAccessWalkIn(
++            HttpServletRequest request
++    ) {
++        long startMs = Now.NowUtcMs();
++        try {
++            String accessJwt = request.getHeader("Cf-Access-Jwt-Assertion");
++            eu.heliumiot.console.service.AccessShimService.ExchangeResult ex =
++                    accessShimService.exchangeForConsoleBearer(accessJwt);
++            LoginRespItf r = new LoginRespItf();
++            r.setConsoleBearer(ex.consoleBearer());
++            r.setChirpstackBearer(ex.chirpstackBearer());
++            r.setAdmin(ex.admin());
++            // T&C re-acceptance surfaces on password login only
++            r.setUserConditionChanged(false);
++            prometeusService.addUserTotalLogin();
++            log.info("Access walk-in granted (admin={})", ex.admin());
++            return new ResponseEntity<>(r, HttpStatus.OK);
++        } catch (eu.heliumiot.console.service.AccessShimService.NoConsoleAccount x) {
++            // cleared the wall, no account — login page falls back to the form
++            return new ResponseEntity<>(ActionResult.NOTFOUND(), HttpStatus.NOT_FOUND);
++        } catch (eu.heliumiot.console.service.AccessJwtVerifier.InvalidAccessJwt x) {
++            prometeusService.addApiTotalError();
++            return new ResponseEntity<>(ActionResult.FORBIDDEN(), HttpStatus.FORBIDDEN);
++        } catch (Exception x) {
++            log.warn("Access walk-in failed: {}", x.toString());
++            prometeusService.addApiTotalError();
++            return new ResponseEntity<>(ActionResult.BADREQUEST(), HttpStatus.BAD_REQUEST);
++        } finally {
++            prometeusService.addApiTotalTimeMs(startMs);
++        }
++    }
++
+ 
+     @Operation(summary = "Sign-in endpoint",
+             description = "Authenticate on back-end and in chirpstack, get both token",
+diff --git a/src/main/java/eu/heliumiot/console/service/AccessJwtVerifier.java b/src/main/java/eu/heliumiot/console/service/AccessJwtVerifier.java
+new file mode 100644
+index 0000000..56bf90a
+--- /dev/null
++++ b/src/main/java/eu/heliumiot/console/service/AccessJwtVerifier.java
+@@ -0,0 +1,101 @@
++package eu.heliumiot.console.service;
++
++import com.nimbusds.jose.JWSAlgorithm;
++import com.nimbusds.jose.jwk.source.JWKSource;
++import com.nimbusds.jose.jwk.source.JWKSourceBuilder;
++import com.nimbusds.jose.proc.JWSVerificationKeySelector;
++import com.nimbusds.jose.proc.SecurityContext;
++import com.nimbusds.jwt.JWTClaimsSet;
++import com.nimbusds.jwt.proc.DefaultJWTClaimsVerifier;
++import com.nimbusds.jwt.proc.DefaultJWTProcessor;
++
++import java.net.URL;
++import java.util.Set;
++
++/**
++ * Cryptographic core of the Cloudflare Access Shim (ADR-0002 in the
++ * buoy-services repo): validates the Cf-Access-Jwt-Assertion header that
++ * Access injects at the edge and surfaces the verified visitor email.
++ *
++ * Accepts exactly the tokens our Access application mints — RS256 signature
++ * against the team's JWKS, pinned issuer, pinned audience, unexpired, and
++ * carrying an email claim (service tokens authenticate without one and must
++ * NOT become console sessions). Everything else throws InvalidAccessJwt.
++ *
++ * The origin is tunnel-only (ADR-0001), so a forged header can't normally
++ * reach us — this check is defense in depth, priced at one RS256 verify.
++ */
++public class AccessJwtVerifier {
++
++    public static class InvalidAccessJwt extends Exception {
++        public InvalidAccessJwt(String message, Throwable cause) {
++            super(message, cause);
++        }
++        public InvalidAccessJwt(String message) {
++            super(message);
++        }
++    }
++
++    private final DefaultJWTProcessor<SecurityContext> processor;
++
++    public AccessJwtVerifier(JWKSource<SecurityContext> keys, String issuer, String audience) {
++        this.processor = new DefaultJWTProcessor<>();
++        this.processor.setJWSKeySelector(
++                new JWSVerificationKeySelector<>(JWSAlgorithm.RS256, keys));
++        this.processor.setJWTClaimsSetVerifier(new DefaultJWTClaimsVerifier<>(
++                audience,
++                new JWTClaimsSet.Builder().issuer(issuer).build(),
++                Set.of("exp", "email")));
++    }
++
++    /**
++     * The Cloudflare Access JWKS (certs) endpoint for a team label. Kept
++     * deliberately separate from the issuer: during a Cloudflare team-domain
++     * migration the token's iss can be one label while the signing keys are
++     * served only at another (the other label's /certs returns 404). Deriving
++     * this URL from the issuer is the latent bug — see docs/HANDOFF-access-jwks-vs-iss.
++     */
++    static String certsUrl(String jwksDomain) {
++        return "https://" + jwksDomain + "/cdn-cgi/access/certs";
++    }
++
++    /**
++     * Production wiring: remote JWKS with Nimbus' built-in caching and
++     * rate-limiting, so Cloudflare key rotation is handled transparently.
++     * issuerDomain (the token's {@code iss}) and jwksDomain (where the signing
++     * keys live) are different labels of the SAME team on this account, so they
++     * are passed separately — never derive one from the other.
++     */
++    public static AccessJwtVerifier forTeam(String issuerDomain, String jwksDomain, String audience) throws Exception {
++        String iss = "https://" + issuerDomain;
++        JWKSource<SecurityContext> remote = JWKSourceBuilder
++                .create(new URL(certsUrl(jwksDomain)))
++                .retrying(true)
++                .build();
++        return new AccessJwtVerifier(remote, iss, audience);
++    }
++
++    /**
++     * @return the verified email claim of a genuine, unexpired Access JWT
++     *         for our application.
++     * @throws InvalidAccessJwt for anything else — bad signature, wrong
++     *         issuer or audience, expired, missing email, garbage.
++     */
++    public String verifiedEmail(String token) throws InvalidAccessJwt {
++        if (token == null || token.isBlank()) {
++            throw new InvalidAccessJwt("no Access JWT presented");
++        }
++        try {
++            JWTClaimsSet claims = processor.process(token, null);
++            String email = claims.getStringClaim("email");
++            if (email == null || email.isBlank()) {
++                throw new InvalidAccessJwt("Access JWT carries no email (service token?)");
++            }
++            return email.toLowerCase(java.util.Locale.ROOT);
++        } catch (InvalidAccessJwt e) {
++            throw e;
++        } catch (Exception e) {
++            throw new InvalidAccessJwt("Access JWT rejected: " + e.getMessage(), e);
++        }
++    }
++}
+diff --git a/src/main/java/eu/heliumiot/console/service/AccessShimService.java b/src/main/java/eu/heliumiot/console/service/AccessShimService.java
+new file mode 100644
+index 0000000..af4de7b
+--- /dev/null
++++ b/src/main/java/eu/heliumiot/console/service/AccessShimService.java
+@@ -0,0 +1,90 @@
++package eu.heliumiot.console.service;
++
++import java.security.Key;
++import java.util.Date;
++import java.util.List;
++
++/**
++ * Orchestrates the Cloudflare Access walk-in (ADR-0002): exchange the
++ * Cf-Access-Jwt-Assertion header for the console's own session bearer.
++ *
++ * Flow: verify the Access JWT → take its email → match an active console
++ * user → mint that user's bearer. Provision only when there is no match
++ * (match-or-provision; accounting's Shim will be match-only). The crypto
++ * (AccessJwtVerifier) and token shape (ConsoleBearerMinter) live in their
++ * own pinned seams; this class is just the decision flow.
++ *
++ * The user store is abstracted behind {@link ConsoleUsers} so this logic is
++ * unit-testable without Spring or a database; the production binding lives
++ * in {@link AccessShimUsers}.
++ */
++public class AccessShimService {
++
++    /** A resolved console user: the id the bearer is minted for, its
++     *  per-user signing key, and whether it carries ROLE_ADMIN. */
++    public record ConsoleIdentity(String userid, Key signingKey, boolean admin) {}
++
++    /** The visitor cleared Access but has no console account. With a
++     *  match-only store this is the signal to fall back to the normal
++     *  login/signup page — not an error worth a stack trace. */
++    public static class NoConsoleAccount extends Exception {
++        public NoConsoleAccount(String message) {
++            super(message);
++        }
++    }
++
++    /** The console user store, as the Shim needs it. */
++    public interface ConsoleUsers {
++        /** The active console user for this email, or null if none. */
++        ConsoleIdentity findActiveByEmail(String email);
++        /** Create a console user for a verified Access email and return it. */
++        ConsoleIdentity provisionFromEmail(String email) throws Exception;
++    }
++
++    private final AccessJwtVerifier verifier;
++    private final ConsoleUsers users;
++    private final long ttlMs;
++    private final String chirpstackApiSecret;
++
++    public AccessShimService(AccessJwtVerifier verifier, ConsoleUsers users, long ttlMs,
++                             String chirpstackApiSecret) {
++        this.verifier = verifier;
++        this.users = users;
++        this.ttlMs = ttlMs;
++        this.chirpstackApiSecret = chirpstackApiSecret;
++    }
++
++    /** What the login page needs to establish the walk-in session: the
++     *  console's own session token plus a ChirpStack user token (the SPA
++     *  talks to ChirpStack directly for device/gateway views). */
++    public record ExchangeResult(String consoleBearer, String chirpstackBearer, boolean admin) {}
++
++    /**
++     * @return a freshly minted console bearer for the Access-verified visitor
++     * @throws AccessJwtVerifier.InvalidAccessJwt if the header is not a
++     *         genuine Access JWT for this application
++     * @throws NoConsoleAccount when the visitor cleared Access but has no
++     *         console account (match-only store)
++     */
++    public ExchangeResult exchangeForConsoleBearer(String accessJwt) throws Exception {
++        String email = verifier.verifiedEmail(accessJwt);
++        ConsoleIdentity id = users.findActiveByEmail(email);
++        if (id == null) {
++            id = users.provisionFromEmail(email);
++        }
++        List<String> roles = id.admin()
++                ? List.of(UserService.ROLE_USER, UserService.ROLE_ADMIN)
++                : List.of(UserService.ROLE_USER);
++        Date exp = new Date(System.currentTimeMillis() + ttlMs);
++        String consoleBearer = ConsoleBearerMinter.mint(
++                id.userid(), roles, exp, id.signingKey());
++        // The user's console id IS their ChirpStack user UUID (helium_user.userid
++        // == chirpstack user.id), so the same id mints the ChirpStack token.
++        // No secret configured = no ChirpStack token (jjwt rejects an empty
++        // key); the console session still works, ChirpStack views need a login.
++        String chirpstackBearer = (chirpstackApiSecret == null || chirpstackApiSecret.isBlank())
++                ? null
++                : ChirpstackBearerMinter.mint(id.userid(), exp, chirpstackApiSecret);
++        return new ExchangeResult(consoleBearer, chirpstackBearer, id.admin());
++    }
++}
+diff --git a/src/main/java/eu/heliumiot/console/service/AccessShimSetup.java b/src/main/java/eu/heliumiot/console/service/AccessShimSetup.java
+new file mode 100644
+index 0000000..3a9a346
+--- /dev/null
++++ b/src/main/java/eu/heliumiot/console/service/AccessShimSetup.java
+@@ -0,0 +1,44 @@
++package eu.heliumiot.console.service;
++
++import eu.heliumiot.console.ConsoleConfig;
++import org.slf4j.Logger;
++import org.slf4j.LoggerFactory;
++import org.springframework.context.annotation.Bean;
++import org.springframework.context.annotation.Configuration;
++
++/**
++ * Wires the Access Shim from configuration. When no audience is configured
++ * the bean still exists but is built around a sentinel audience no real
++ * token carries — every exchange is rejected, i.e. the Shim is disabled
++ * without any conditional-bean machinery.
++ */
++@Configuration
++public class AccessShimSetup {
++
++    private final Logger log = LoggerFactory.getLogger(this.getClass());
++
++    private static final String DISABLED_SENTINEL = "access-shim-disabled";
++
++    @Bean
++    public AccessShimService accessShimService(ConsoleConfig config, AccessShimUsers users)
++            throws Exception {
++        String audience = config.getCfAccessAudience();
++        if (audience == null || audience.isBlank()) {
++            log.info("Access Shim disabled — helium.cf.access.audience is not set");
++            audience = DISABLED_SENTINEL;
++        } else {
++            log.info("Access Shim enabled for team {} (jwks {}, aud {}…)",
++                    config.getCfAccessTeamDomain(), config.getCfAccessJwksDomain(),
++                    audience.substring(0, Math.min(8, audience.length())));
++        }
++        AccessJwtVerifier verifier =
++                AccessJwtVerifier.forTeam(config.getCfAccessTeamDomain(),
++                        config.getCfAccessJwksDomain(), audience);
++        if (config.getChirpstackApiSecret() == null || config.getChirpstackApiSecret().isBlank()) {
++            log.warn("chirpstack.api.secret not set — walk-in sessions will carry no "
++                    + "chirpstack bearer and device/gateway views will prompt for login");
++        }
++        return new AccessShimService(verifier, users, config.getCfAccessSessionMs(),
++                config.getChirpstackApiSecret());
++    }
++}
+diff --git a/src/main/java/eu/heliumiot/console/service/AccessShimUsers.java b/src/main/java/eu/heliumiot/console/service/AccessShimUsers.java
+new file mode 100644
+index 0000000..878d10d
+--- /dev/null
++++ b/src/main/java/eu/heliumiot/console/service/AccessShimUsers.java
+@@ -0,0 +1,44 @@
++package eu.heliumiot.console.service;
++
++import org.springframework.beans.factory.annotation.Autowired;
++import org.springframework.stereotype.Component;
++
++/**
++ * Production user store for the Access Shim — MATCH-ONLY (2026-06-12):
++ * a console account is a billing entity (ChirpStack tenant, DC-burn
++ * accountability), so accounts come only from the deliberate signup flow,
++ * which itself lives behind the Access Members wall. The Shim signs in
++ * existing users; it never creates one.
++ */
++@Component
++public class AccessShimUsers implements AccessShimService.ConsoleUsers {
++
++    private final UserCacheService userCacheService;
++    private final UserService userService;
++
++    @Autowired
++    public AccessShimUsers(UserCacheService userCacheService, UserService userService) {
++        this.userCacheService = userCacheService;
++        this.userService = userService;
++    }
++
++    @Override
++    public AccessShimService.ConsoleIdentity findActiveByEmail(String email) {
++        UserCacheService.UserCacheElement u = userCacheService.getUserByUsername(email);
++        if (u == null || u.user == null || !u.user.isActive() || u.heliumUser == null) {
++            return null;
++        }
++        return new AccessShimService.ConsoleIdentity(
++                u.heliumUser.getUserid(),
++                userService.generateKeyForUser(u.heliumUser),
++                u.user.isAdmin());
++    }
++
++    @Override
++    public AccessShimService.ConsoleIdentity provisionFromEmail(String email)
++            throws AccessShimService.NoConsoleAccount {
++        throw new AccessShimService.NoConsoleAccount(
++                "no console account for " + email
++                + " — accounts are created via the signup flow (match-only Shim)");
++    }
++}
+diff --git a/src/main/java/eu/heliumiot/console/service/ChirpstackBearerMinter.java b/src/main/java/eu/heliumiot/console/service/ChirpstackBearerMinter.java
+new file mode 100644
+index 0000000..d1c24ed
+--- /dev/null
++++ b/src/main/java/eu/heliumiot/console/service/ChirpstackBearerMinter.java
+@@ -0,0 +1,37 @@
++package eu.heliumiot.console.service;
++
++import io.jsonwebtoken.Jwts;
++import io.jsonwebtoken.security.Keys;
++
++import java.nio.charset.StandardCharsets;
++import java.util.Date;
++
++/**
++ * Mints a ChirpStack user-login JWT without a password, so the Access Shim
++ * can hand the console SPA a working chirpstackBearer (the second token the
++ * fork needs, alongside the consoleBearer).
++ *
++ * Shape pinned to ChirpStack v4.11.0 (AuthClaim::new_for_user): HS256 over
++ * {aud:"chirpstack", iss:"chirpstack", sub:<user-uuid>, typ:"user", exp},
++ * signed with the RAW api.secret bytes (ChirpStack does
++ * conf.api.secret.as_ref(), i.e. the secret string's UTF-8 bytes — NOT
++ * base64-decoded). Claims are set individually so `aud` serializes as a
++ * string; jjwt's audience builder would emit an array, which ChirpStack's
++ * `aud: String` rejects. Verified live against InternalService/Profile.
++ */
++public final class ChirpstackBearerMinter {
++
++    private ChirpstackBearerMinter() {}
++
++    public static String mint(String userId, Date expiration, String apiSecret) {
++        return Jwts.builder()
++                .header().add("typ", "JWT").and()
++                .claim("aud", "chirpstack")
++                .claim("iss", "chirpstack")
++                .claim("sub", userId)
++                .claim("typ", "user")
++                .expiration(expiration)
++                .signWith(Keys.hmacShaKeyFor(apiSecret.getBytes(StandardCharsets.UTF_8)))
++                .compact();
++    }
++}
+diff --git a/src/main/java/eu/heliumiot/console/service/ConsoleBearerMinter.java b/src/main/java/eu/heliumiot/console/service/ConsoleBearerMinter.java
+new file mode 100644
+index 0000000..5d60d2e
+--- /dev/null
++++ b/src/main/java/eu/heliumiot/console/service/ConsoleBearerMinter.java
+@@ -0,0 +1,40 @@
++package eu.heliumiot.console.service;
++
++import io.jsonwebtoken.Jwts;
++
++import java.security.Key;
++import java.util.Date;
++import java.util.List;
++
++/**
++ * Mints the console's own session token (the "consoleBearer", HS512) in the
++ * one canonical shape JWTAuthorizationFilter expects: subject in both the
++ * JWS header and the claims, a roles array, and an expiration, signed with
++ * the caller's per-user key (see UserService.generateKeyForUser).
++ *
++ * Extracted from UserService.verifyUserLogin so the password-login path and
++ * the Cloudflare Access Shim mint byte-identical tokens — neither can drift
++ * from what the auth filter accepts.
++ */
++public final class ConsoleBearerMinter {
++
++    private ConsoleBearerMinter() {}
++
++    public static String mint(String userid, List<String> roles, Date expiration, Key signingKey) {
++        io.jsonwebtoken.Claims claims = Jwts.claims()
++                .subject(userid)
++                .expiration(expiration)
++                .add("roles", roles)
++                .build();
++
++        return Jwts.builder()
++                .header().add("typ", "JWT")
++                .add("sub", userid)
++                .and()
++                .claims().empty().add(claims)
++                .and()
++                .expiration(expiration)
++                .signWith(signingKey)
++                .compact();
++    }
++}
+diff --git a/src/main/java/eu/heliumiot/console/service/UserService.java b/src/main/java/eu/heliumiot/console/service/UserService.java
+index 54879ba..9c9e0ba 100644
+--- a/src/main/java/eu/heliumiot/console/service/UserService.java
++++ b/src/main/java/eu/heliumiot/console/service/UserService.java
+@@ -588,22 +588,13 @@ public class UserService {
+             roles.add(ROLE_USER);
+             if ( u.user.isAdmin() ) roles.add(ROLE_ADMIN);
+ 
+-            // generate the console jwt
+-            io.jsonwebtoken.Claims claims = Jwts.claims()
+-                .subject(u.heliumUser.getUserid())
+-                .expiration(new Date(cExpiration))
+-                .add("roles", roles)
+-                .build();
+-
+-            String token = Jwts.builder()
+-                .header().add("typ","JWT")
+-                .add("sub",u.heliumUser.getUserid())
+-                .and()
+-                .claims().empty().add(claims)
+-                .and()
+-                .expiration(new Date(cExpiration))
+-                .signWith(this.generateKeyForUser(u.heliumUser))
+-                .compact();
++            // generate the console jwt (shape shared with the Access Shim)
++            String token = ConsoleBearerMinter.mint(
++                u.heliumUser.getUserid(),
++                roles,
++                new Date(cExpiration),
++                this.generateKeyForUser(u.heliumUser)
++            );
+ 
+             r.setConsoleBearer(token);
+ 
+diff --git a/src/main/resources/application.properties b/src/main/resources/application.properties
+index ba5c207..8133e08 100644
+--- a/src/main/resources/application.properties
++++ b/src/main/resources/application.properties
+@@ -144,4 +144,17 @@ management.endpoints.web.exposure.include=health,info,prometheus
+ helium.testdevice.eui.default=
+ 
+ # Stats
+-helium.stats.report.enable.default=true
+\ No newline at end of file
++helium.stats.report.enable.default=true
++# Cloudflare Access Shim (walk-in SSO, buoy-services ADR-0002).
++# audience = the Access application's aud tag; empty disables the Shim
++# (the /sign/access endpoint then rejects every exchange).
++# team.domain = the token issuer (iss). jwks.domain = the host serving the
++# signing keys (JWKS). Kept as two knobs because during a Cloudflare team-domain
++# migration they can differ (the iss keeps an old label while keys move to the
++# new one, whose /certs the old label 404s) — see docs/HANDOFF-access-jwks-vs-iss.md.
++# Measured live 2026-06-16: console Access tokens carry iss=buoy-fish and the
++# keys are at buoy-fish, so both default to buoy-fish.
++helium.cf.access.team.domain.default=buoy-fish.cloudflareaccess.com
++helium.cf.access.jwks.domain.default=buoy-fish.cloudflareaccess.com
++helium.cf.access.audience.default=
++helium.cf.access.session.ms.default=86400000
+diff --git a/src/test/java/eu/heliumiot/console/service/AccessJwtVerifierTest.java b/src/test/java/eu/heliumiot/console/service/AccessJwtVerifierTest.java
+new file mode 100644
+index 0000000..60c437e
+--- /dev/null
++++ b/src/test/java/eu/heliumiot/console/service/AccessJwtVerifierTest.java
+@@ -0,0 +1,127 @@
++package eu.heliumiot.console.service;
++
++import com.nimbusds.jose.JOSEObjectType;
++import com.nimbusds.jose.JWSAlgorithm;
++import com.nimbusds.jose.JWSHeader;
++import com.nimbusds.jose.crypto.RSASSASigner;
++import com.nimbusds.jose.jwk.RSAKey;
++import com.nimbusds.jose.jwk.gen.RSAKeyGenerator;
++import com.nimbusds.jose.jwk.source.ImmutableJWKSet;
++import com.nimbusds.jose.jwk.JWKSet;
++import com.nimbusds.jwt.JWTClaimsSet;
++import com.nimbusds.jwt.SignedJWT;
++import org.junit.jupiter.api.BeforeAll;
++import org.junit.jupiter.api.Test;
++
++import java.util.Date;
++
++import static org.junit.jupiter.api.Assertions.assertEquals;
++import static org.junit.jupiter.api.Assertions.assertThrows;
++
++/**
++ * The Access Shim's cryptographic core (ADR-0002, buoy-services repo):
++ * Cloudflare Access has authenticated the visitor at the edge and injected
++ * Cf-Access-Jwt-Assertion. The verifier's contract is to accept exactly the
++ * tokens our Access application mints — right signature, right issuer,
++ * right audience, unexpired — and surface the verified email; everything
++ * else is rejected. The origin is tunnel-only, but we verify anyway:
++ * defense in depth costs one RS256 check.
++ */
++public class AccessJwtVerifierTest {
++
++    static final String ISSUER = "https://buoy-fish.cloudflareaccess.com";
++    static final String AUDIENCE = "db81f6eda2501216aaaabbbbccccdddd0000111122223333aaaabbbbcccc0000";
++
++    static RSAKey teamKey;       // stands in for the Cloudflare team key
++    static RSAKey strangerKey;   // a valid RSA key Access never used
++    static AccessJwtVerifier verifier;
++
++    @BeforeAll
++    static void keys() throws Exception {
++        teamKey = new RSAKeyGenerator(2048).keyID("team-key-1").generate();
++        strangerKey = new RSAKeyGenerator(2048).keyID("stranger").generate();
++        verifier = new AccessJwtVerifier(
++                new ImmutableJWKSet<>(new JWKSet(teamKey.toPublicJWK())),
++                ISSUER,
++                AUDIENCE);
++    }
++
++    static String token(RSAKey key, String iss, String aud, String email, Date exp) throws Exception {
++        JWTClaimsSet.Builder claims = new JWTClaimsSet.Builder()
++                .issuer(iss)
++                .audience(aud)
++                .subject("user-uuid")
++                .expirationTime(exp)
++                .issueTime(new Date());
++        if (email != null) claims.claim("email", email);
++        SignedJWT jwt = new SignedJWT(
++                new JWSHeader.Builder(JWSAlgorithm.RS256)
++                        .keyID(key.getKeyID())
++                        .type(JOSEObjectType.JWT)
++                        .build(),
++                claims.build());
++        jwt.sign(new RSASSASigner(key));
++        return jwt.serialize();
++    }
++
++    static Date in(long minutes) {
++        return new Date(System.currentTimeMillis() + minutes * 60_000L);
++    }
++
++    @Test
++    void validTokenYieldsItsEmail() throws Exception {
++        String t = token(teamKey, ISSUER, AUDIENCE, "jameson@buoy.fish", in(5));
++        assertEquals("jameson@buoy.fish", verifier.verifiedEmail(t));
++    }
++
++    @Test
++    void wrongAudienceIsRejected() throws Exception {
++        // a Member's perfectly valid JWT for a DIFFERENT Access app
++        String t = token(teamKey, ISSUER, "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "jameson@buoy.fish", in(5));
++        assertThrows(AccessJwtVerifier.InvalidAccessJwt.class, () -> verifier.verifiedEmail(t));
++    }
++
++    @Test
++    void wrongIssuerIsRejected() throws Exception {
++        String t = token(teamKey, "https://some-other-team.cloudflareaccess.com", AUDIENCE, "jameson@buoy.fish", in(5));
++        assertThrows(AccessJwtVerifier.InvalidAccessJwt.class, () -> verifier.verifiedEmail(t));
++    }
++
++    @Test
++    void expiredTokenIsRejected() throws Exception {
++        String t = token(teamKey, ISSUER, AUDIENCE, "jameson@buoy.fish", in(-5));
++        assertThrows(AccessJwtVerifier.InvalidAccessJwt.class, () -> verifier.verifiedEmail(t));
++    }
++
++    @Test
++    void signatureFromUnknownKeyIsRejected() throws Exception {
++        String t = token(strangerKey, ISSUER, AUDIENCE, "jameson@buoy.fish", in(5));
++        assertThrows(AccessJwtVerifier.InvalidAccessJwt.class, () -> verifier.verifiedEmail(t));
++    }
++
++    @Test
++    void missingEmailClaimIsRejected() throws Exception {
++        // service tokens authenticate without an email — the Shim must not
++        // mint a console session for them
++        String t = token(teamKey, ISSUER, AUDIENCE, null, in(5));
++        assertThrows(AccessJwtVerifier.InvalidAccessJwt.class, () -> verifier.verifiedEmail(t));
++    }
++
++    @Test
++    void garbageIsRejected() {
++        assertThrows(AccessJwtVerifier.InvalidAccessJwt.class, () -> verifier.verifiedEmail("not-a-jwt"));
++        assertThrows(AccessJwtVerifier.InvalidAccessJwt.class, () -> verifier.verifiedEmail(""));
++        assertThrows(AccessJwtVerifier.InvalidAccessJwt.class, () -> verifier.verifiedEmail(null));
++    }
++
++    @Test
++    void certsUrlFollowsJwksDomainNotIssuer() {
++        // The certs URL must be built from the JWKS domain, independently of
++        // the issuer: during a Cloudflare team-domain migration the token iss
++        // can be one label while the signing keys are served only at another
++        // (the other label's /certs returns 404). This pins that decoupling.
++        assertEquals(
++                "https://buoy-fish.cloudflareaccess.com/cdn-cgi/access/certs",
++                AccessJwtVerifier.certsUrl("buoy-fish.cloudflareaccess.com"));
++    }
++}
+diff --git a/src/test/java/eu/heliumiot/console/service/AccessShimServiceTest.java b/src/test/java/eu/heliumiot/console/service/AccessShimServiceTest.java
+new file mode 100644
+index 0000000..6e1cf3d
+--- /dev/null
++++ b/src/test/java/eu/heliumiot/console/service/AccessShimServiceTest.java
+@@ -0,0 +1,130 @@
++package eu.heliumiot.console.service;
++
++import io.jsonwebtoken.Claims;
++import io.jsonwebtoken.Jwts;
++import io.jsonwebtoken.security.Keys;
++import org.junit.jupiter.api.BeforeEach;
++import org.junit.jupiter.api.Test;
++
++import java.security.Key;
++import java.util.List;
++
++import static org.junit.jupiter.api.Assertions.*;
++import static org.mockito.Mockito.*;
++
++/**
++ * The Shim's orchestration (ADR-0002): a verified Access email becomes a
++ * console session. Match an existing console user and mint their bearer;
++ * provision only when there's no match. Crypto (AccessJwtVerifier) and the
++ * token shape (ConsoleBearerMinter) are pinned elsewhere — here we pin the
++ * decision flow, with the user store and verifier mocked.
++ */
++public class AccessShimServiceTest {
++
++    static final long TTL = 3_600_000L;
++    static final Key MEMBER_KEY = Keys.hmacShaKeyFor(new byte[64]);
++    static final String CS_SECRET = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQ=";
++
++    AccessJwtVerifier verifier;
++    AccessShimService.ConsoleUsers users;
++    AccessShimService shim;
++
++    @BeforeEach
++    void setup() {
++        verifier = mock(AccessJwtVerifier.class);
++        users = mock(AccessShimService.ConsoleUsers.class);
++        shim = new AccessShimService(verifier, users, TTL, CS_SECRET);
++    }
++
++    List<String> rolesOf(String bearer) {
++        Claims c = Jwts.parser().verifyWith((javax.crypto.SecretKey) MEMBER_KEY)
++                .build().parseSignedClaims(bearer).getPayload();
++        @SuppressWarnings("unchecked")
++        List<String> roles = (List<String>) c.get("roles");
++        return roles;
++    }
++
++    String subjectOf(String bearer) {
++        return Jwts.parser().verifyWith((javax.crypto.SecretKey) MEMBER_KEY)
++                .build().parseSignedClaims(bearer).getPayload().getSubject();
++    }
++
++    @Test
++    void existingMemberGetsABearerForTheirOwnId() throws Exception {
++        when(verifier.verifiedEmail("access-jwt")).thenReturn("jameson@buoy.fish");
++        when(users.findActiveByEmail("jameson@buoy.fish"))
++                .thenReturn(new AccessShimService.ConsoleIdentity("uuid-jameson", MEMBER_KEY, false));
++
++        AccessShimService.ExchangeResult r = shim.exchangeForConsoleBearer("access-jwt");
++
++        assertEquals("uuid-jameson", subjectOf(r.consoleBearer()));
++        assertEquals(List.of("ROLE_USER"), rolesOf(r.consoleBearer()));
++        assertFalse(r.admin());
++        verify(users, never()).provisionFromEmail(anyString());
++    }
++
++    @Test
++    void adminIdentityCarriesTheAdminRole() throws Exception {
++        when(verifier.verifiedEmail("access-jwt")).thenReturn("jameson@buoy.fish");
++        when(users.findActiveByEmail("jameson@buoy.fish"))
++                .thenReturn(new AccessShimService.ConsoleIdentity("uuid-jameson", MEMBER_KEY, true));
++
++        AccessShimService.ExchangeResult r = shim.exchangeForConsoleBearer("access-jwt");
++        assertEquals(List.of("ROLE_USER", "ROLE_ADMIN"), rolesOf(r.consoleBearer()));
++        assertTrue(r.admin());
++    }
++
++    @Test
++    void unknownEmailProvisionsThenMints() throws Exception {
++        when(verifier.verifiedEmail("access-jwt")).thenReturn("newbie@buoy.fish");
++        when(users.findActiveByEmail("newbie@buoy.fish")).thenReturn(null);
++        when(users.provisionFromEmail("newbie@buoy.fish"))
++                .thenReturn(new AccessShimService.ConsoleIdentity("uuid-new", MEMBER_KEY, false));
++
++        AccessShimService.ExchangeResult r = shim.exchangeForConsoleBearer("access-jwt");
++
++        assertEquals("uuid-new", subjectOf(r.consoleBearer()));
++        verify(users).provisionFromEmail("newbie@buoy.fish");
++    }
++
++    @Test
++    void anInvalidAccessJwtNeverTouchesTheUserStore() throws Exception {
++        when(verifier.verifiedEmail("bad")).thenThrow(new AccessJwtVerifier.InvalidAccessJwt("nope"));
++
++        assertThrows(AccessJwtVerifier.InvalidAccessJwt.class, () -> shim.exchangeForConsoleBearer("bad"));
++        verifyNoInteractions(users);
++    }
++
++    @Test
++    void exchangeAlsoMintsAChirpstackBearerForTheSameUser() throws Exception {
++        when(verifier.verifiedEmail("access-jwt")).thenReturn("jameson@buoy.fish");
++        when(users.findActiveByEmail("jameson@buoy.fish"))
++                .thenReturn(new AccessShimService.ConsoleIdentity("uuid-jameson", MEMBER_KEY, false));
++
++        AccessShimService.ExchangeResult r = shim.exchangeForConsoleBearer("access-jwt");
++
++        assertNotNull(r.chirpstackBearer());
++        Claims c = Jwts.parser()
++                .verifyWith((javax.crypto.SecretKey) Keys.hmacShaKeyFor(
++                        CS_SECRET.getBytes(java.nio.charset.StandardCharsets.UTF_8)))
++                .build().parseSignedClaims(r.chirpstackBearer()).getPayload();
++        assertEquals("chirpstack", c.getIssuer());
++        assertEquals("uuid-jameson", c.getSubject());
++        assertEquals("user", c.get("typ"));
++    }
++
++    @Test
++    void withoutAChirpstackSecretTheWalkInStillIssuesAConsoleSession() throws Exception {
++        // Upstream's configuration.properties has no chirpstack.api.secret, and
++        // jjwt refuses an empty HMAC key: the walk-in must degrade, not 400.
++        shim = new AccessShimService(verifier, users, TTL, "");
++        when(verifier.verifiedEmail("access-jwt")).thenReturn("jameson@buoy.fish");
++        when(users.findActiveByEmail("jameson@buoy.fish"))
++                .thenReturn(new AccessShimService.ConsoleIdentity("uuid-jameson", MEMBER_KEY, false));
++
++        AccessShimService.ExchangeResult r = shim.exchangeForConsoleBearer("access-jwt");
++
++        assertEquals("uuid-jameson", subjectOf(r.consoleBearer()));
++        assertNull(r.chirpstackBearer());
++    }
++}
+diff --git a/src/test/java/eu/heliumiot/console/service/AccessShimUsersTest.java b/src/test/java/eu/heliumiot/console/service/AccessShimUsersTest.java
+new file mode 100644
+index 0000000..ce46b7e
+--- /dev/null
++++ b/src/test/java/eu/heliumiot/console/service/AccessShimUsersTest.java
+@@ -0,0 +1,75 @@
++package eu.heliumiot.console.service;
++
++import eu.heliumiot.console.jpa.db.HeliumUser;
++import eu.heliumiot.console.jpa.db.User;
++import io.jsonwebtoken.security.Keys;
++import org.junit.jupiter.api.BeforeEach;
++import org.junit.jupiter.api.Test;
++
++import static org.junit.jupiter.api.Assertions.*;
++import static org.mockito.Mockito.*;
++
++/**
++ * Production binding of the Shim's user store. Console is MATCH-ONLY
++ * (decided 2026-06-12): a console account is a billing entity — ChirpStack
++ * tenant with DC-burn accountability — so accounts are created only through
++ * the deliberate signup flow (which lives behind the Access wall), never
++ * auto-provisioned from an edge header.
++ */
++public class AccessShimUsersTest {
++
++    UserCacheService cache;
++    UserService userService;
++    AccessShimUsers users;
++
++    @BeforeEach
++    void setup() {
++        cache = mock(UserCacheService.class);
++        userService = mock(UserService.class);
++        users = new AccessShimUsers(cache, userService);
++    }
++
++    UserCacheService.UserCacheElement element(String userid, boolean active, boolean admin) {
++        UserCacheService.UserCacheElement e = cache.new UserCacheElement();
++        e.user = new User();
++        e.user.setActive(active);
++        e.user.setAdmin(admin);
++        e.heliumUser = new HeliumUser();
++        e.heliumUser.setUserid(userid);
++        return e;
++    }
++
++    @Test
++    void activeUserResolvesWithKeyAndAdminFlag() {
++        UserCacheService.UserCacheElement e = element("uuid-1", true, true);
++        when(cache.getUserByUsername("jameson@buoy.fish")).thenReturn(e);
++        when(userService.generateKeyForUser(e.heliumUser))
++                .thenReturn(Keys.hmacShaKeyFor(new byte[64]));
++
++        AccessShimService.ConsoleIdentity id = users.findActiveByEmail("jameson@buoy.fish");
++
++        assertNotNull(id);
++        assertEquals("uuid-1", id.userid());
++        assertTrue(id.admin());
++        assertNotNull(id.signingKey());
++    }
++
++    @Test
++    void unknownEmailResolvesToNull() {
++        when(cache.getUserByUsername("ghost@buoy.fish")).thenReturn(null);
++        assertNull(users.findActiveByEmail("ghost@buoy.fish"));
++    }
++
++    @Test
++    void inactiveUserResolvesToNull() {
++        when(cache.getUserByUsername("gone@buoy.fish")).thenReturn(element("uuid-2", false, false));
++        assertNull(users.findActiveByEmail("gone@buoy.fish"));
++    }
++
++    @Test
++    void provisioningIsRefused_consoleIsMatchOnly() {
++        assertThrows(AccessShimService.NoConsoleAccount.class,
++                () -> users.provisionFromEmail("new@buoy.fish"));
++        verifyNoInteractions(userService);
++    }
++}
+diff --git a/src/test/java/eu/heliumiot/console/service/ChirpstackBearerMinterTest.java b/src/test/java/eu/heliumiot/console/service/ChirpstackBearerMinterTest.java
+new file mode 100644
+index 0000000..0b05426
+--- /dev/null
++++ b/src/test/java/eu/heliumiot/console/service/ChirpstackBearerMinterTest.java
+@@ -0,0 +1,72 @@
++package eu.heliumiot.console.service;
++
++import io.jsonwebtoken.Claims;
++import io.jsonwebtoken.Jwts;
++import io.jsonwebtoken.security.Keys;
++import org.junit.jupiter.api.Test;
++
++import java.nio.charset.StandardCharsets;
++import java.util.Base64;
++import java.util.Date;
++
++import static org.junit.jupiter.api.Assertions.*;
++
++/**
++ * Mints a ChirpStack user-login JWT the way ChirpStack 4.x does, so the
++ * walk-in (which has no password to run InternalService/Login) can still
++ * hand the SPA a working chirpstackBearer.
++ *
++ * Format pinned against chirpstack v4.11.0 source (AuthClaim::new_for_user):
++ * HS256 over {aud:"chirpstack", iss:"chirpstack", sub:<user-uuid>,
++ * typ:"user", exp}, signed with the RAW api.secret bytes
++ * (conf.api.secret.as_ref()). Verified live: a token of this shape returns
++ * the user's profile from InternalService/Profile (grpc-status 0).
++ */
++public class ChirpstackBearerMinterTest {
++
++    // 44-char base64 like chirpstack's `openssl rand -base64 32` secret
++    static final String SECRET = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQ=";
++
++    Claims parse(String token) {
++        return Jwts.parser()
++                .verifyWith(Keys.hmacShaKeyFor(SECRET.getBytes(StandardCharsets.UTF_8)))
++                .build().parseSignedClaims(token).getPayload();
++    }
++
++    String rawPayloadJson(String token) {
++        String[] parts = token.split("\\.");
++        return new String(Base64.getUrlDecoder().decode(parts[1]), StandardCharsets.UTF_8);
++    }
++
++    @Test
++    void mintsAChirpstackUserTokenWithTheExactClaims() {
++        Date exp = new Date(System.currentTimeMillis() + 86_400_000L);
++        String token = ChirpstackBearerMinter.mint("b901b059-96ec-4dd3-a213-2d7b319f0f8b", exp, SECRET);
++
++        Claims c = parse(token);
++        assertEquals("chirpstack", c.getIssuer());
++        assertEquals("b901b059-96ec-4dd3-a213-2d7b319f0f8b", c.getSubject());
++        assertEquals("user", c.get("typ"));
++        assertEquals(exp.getTime() / 1000, c.getExpiration().getTime() / 1000);
++    }
++
++    @Test
++    void audIsAStringNotAnArray() {
++        // chirpstack's AuthClaim is `aud: String`; jjwt's audience builder
++        // emits an array, which would fail chirpstack's deserialization.
++        String token = ChirpstackBearerMinter.mint("uuid", new Date(System.currentTimeMillis() + 60_000L), SECRET);
++        String json = rawPayloadJson(token);
++        assertTrue(json.contains("\"aud\":\"chirpstack\""),
++                "aud must be the string \"chirpstack\", payload was: " + json);
++        assertFalse(json.contains("\"aud\":["), "aud must not be an array: " + json);
++    }
++
++    @Test
++    void signatureUsesRawSecretBytes_aWrongSecretFails() {
++        String token = ChirpstackBearerMinter.mint("uuid", new Date(System.currentTimeMillis() + 60_000L), SECRET);
++        assertThrows(Exception.class, () ->
++                Jwts.parser()
++                        .verifyWith(Keys.hmacShaKeyFor("a-completely-different-secret-key-of-len".getBytes(StandardCharsets.UTF_8)))
++                        .build().parseSignedClaims(token));
++    }
++}
+diff --git a/src/test/java/eu/heliumiot/console/service/ConsoleBearerMinterTest.java b/src/test/java/eu/heliumiot/console/service/ConsoleBearerMinterTest.java
+new file mode 100644
+index 0000000..60f71f9
+--- /dev/null
++++ b/src/test/java/eu/heliumiot/console/service/ConsoleBearerMinterTest.java
+@@ -0,0 +1,68 @@
++package eu.heliumiot.console.service;
++
++import io.jsonwebtoken.Claims;
++import io.jsonwebtoken.Jwts;
++import io.jsonwebtoken.security.Keys;
++import org.junit.jupiter.api.Test;
++
++import java.security.Key;
++import java.util.Date;
++import java.util.List;
++
++import static org.junit.jupiter.api.Assertions.assertEquals;
++import static org.junit.jupiter.api.Assertions.assertThrows;
++import static org.junit.jupiter.api.Assertions.assertTrue;
++
++/**
++ * The console bearer is minted in exactly one shape today, inline in
++ * UserService.verifyUserLogin. The Access Shim must mint an IDENTICAL token
++ * — same subject, roles, expiration, signing key — so the existing
++ * JWTAuthorizationFilter accepts it unchanged. This pins that shape in a
++ * pure seam both call sites share, so the two can never drift.
++ */
++public class ConsoleBearerMinterTest {
++
++    /** A 64-byte HMAC key like generateKeyForUser produces. */
++    static Key key(byte fill) {
++        byte[] b = new byte[64];
++        java.util.Arrays.fill(b, fill);
++        return Keys.hmacShaKeyFor(b);
++    }
++
++    @Test
++    void mintedTokenParsesBackWithItsClaims() {
++        Key k = key((byte) 0x5a);
++        Date exp = new Date(System.currentTimeMillis() + 3_600_000L);
++
++        String token = ConsoleBearerMinter.mint("user-uuid-123", List.of("ROLE_USER", "ROLE_ADMIN"), exp, k);
++
++        Claims claims = Jwts.parser().verifyWith((javax.crypto.SecretKey) k)
++                .build().parseSignedClaims(token).getPayload();
++        assertEquals("user-uuid-123", claims.getSubject());
++        assertEquals(List.of("ROLE_USER", "ROLE_ADMIN"), claims.get("roles"));
++        // second-resolution equality — JWT exp is unix seconds
++        assertEquals(exp.getTime() / 1000, claims.getExpiration().getTime() / 1000);
++    }
++
++    @Test
++    void subjectIsAlsoInTheHeader() {
++        // JWTAuthorizationFilter reads `sub` from the JWS *header* to locate
++        // the per-user key before it can verify the signature — so the
++        // header sub must be present and match.
++        Key k = key((byte) 0x33);
++        String token = ConsoleBearerMinter.mint("abc", List.of("ROLE_USER"),
++                new Date(System.currentTimeMillis() + 60_000L), k);
++        String headerB64 = token.substring(0, token.indexOf('.'));
++        String header = new String(java.util.Base64.getUrlDecoder().decode(headerB64));
++        assertTrue(header.contains("\"sub\":\"abc\""), "header was: " + header);
++    }
++
++    @Test
++    void aDifferentKeyDoesNotVerify() {
++        String token = ConsoleBearerMinter.mint("u", List.of("ROLE_USER"),
++                new Date(System.currentTimeMillis() + 60_000L), key((byte) 0x01));
++        assertThrows(Exception.class, () ->
++                Jwts.parser().verifyWith((javax.crypto.SecretKey) key((byte) 0x02))
++                        .build().parseSignedClaims(token));
++    }
++}
