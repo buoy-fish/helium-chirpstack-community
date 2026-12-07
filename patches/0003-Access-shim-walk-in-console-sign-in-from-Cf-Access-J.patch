@@ -7,24 +7,24 @@ Subject: [PATCH 3/5] Access shim: walk-in console sign-in from
 GET /console/1.0/sign/access verifies the Access JWT against the team JWKS and, match-only, mints the console + ChirpStack bearers for an existing user. buoy-services ADR-0002.
 
 diff --git a/build.gradle b/build.gradle
-index bda806a..2e118cd 100644
+index a54762d..051045e 100644
 --- a/build.gradle
 +++ b/build.gradle
 @@ -41,6 +41,10 @@ dependencies {
- 	implementation group: 'com.google.protobuf', name: 'protobuf-java-util', version: '3.25.8'
- 	implementation group: 'org.bouncycastle', name: 'bcprov-jdk18on', version: '1.84'
+ 	implementation group: 'com.google.protobuf', name: 'protobuf-java-util', version: '3.25.9'
+ 	implementation group: 'org.bouncycastle', name: 'bcprov-jdk18on', version: '1.87'
  	implementation group: 'io.jsonwebtoken', name: 'jjwt-api', version: '0.13.0'
 +	// Cloudflare Access Shim (ADR-0002): RS256 validation of
 +	// Cf-Access-Jwt-Assertion against the team's remote JWKS. jjwt has no
 +	// remote-JWKS support; Nimbus is what Spring Security wraps internally.
 +	implementation group: 'com.nimbusds', name: 'nimbus-jose-jwt', version: '9.37.3'
- 	implementation group: 'org.flywaydb', name: 'flyway-core', version: '12.10.0'
+ 	implementation group: 'org.flywaydb', name: 'flyway-core', version: '13.12.2'
  	implementation group: 'com.stripe', name:'stripe-java', version:'29.5.0'
- 	implementation group: 'org.apache.pdfbox', name:'pdfbox', version:'3.0.7'
+ 	implementation group: 'org.apache.pdfbox', name:'pdfbox', version:'3.0.8'
 @@ -54,7 +58,7 @@ dependencies {
  	runtimeOnly group: 'io.jsonwebtoken', name: 'jjwt-impl', version: '0.13.0'
  	runtimeOnly group: 'io.jsonwebtoken', name: 'jjwt-jackson', version: '0.13.0'
-     runtimeOnly group: 'org.flywaydb', name: 'flyway-database-postgresql', version: '12.10.0'
+     runtimeOnly group: 'org.flywaydb', name: 'flyway-database-postgresql', version: '13.12.2'
 -    //testImplementation 'org.springframework.boot:spring-boot-starter-test'
 +    testImplementation 'org.springframework.boot:spring-boot-starter-test'
  }
