@@ -67,6 +67,13 @@ class BrokerTest(unittest.TestCase):
         acl = (CONF / "mosquitto" / "acl.conf").read_text()
         self.assertRegex(acl, rf"(?m)^user {INTERNAL_USER}\ntopic readwrite #$")
 
+    def test_internal_user_can_read_the_broker_stats(self):
+        # `#` doesn't match `$SYS/...` in mosquitto, so without this line the
+        # exporter (which logs in as the internal user) gets no broker_* series:
+        # it served only Go runtime metrics from June to December 2026 (#22).
+        acl = (CONF / "mosquitto" / "acl.conf").read_text()
+        self.assertRegex(acl, rf"(?m)^user {INTERNAL_USER}\ntopic readwrite #\ntopic read \$SYS/#$")
+
     def test_password_file_and_acl_survive_a_container_recreate(self):
         # 2026-06-12: both lived only in the container layer; a recreate wiped
         # them and mosquitto crash-looped for 1h47m.

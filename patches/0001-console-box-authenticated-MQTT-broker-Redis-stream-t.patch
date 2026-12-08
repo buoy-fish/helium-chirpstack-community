@@ -857,13 +857,15 @@ index 60ea070..1f9e6c1 100644
  helium.grpc.skf.enable=true
 diff --git a/chirpstack/configuration/mosquitto/acl.conf b/chirpstack/configuration/mosquitto/acl.conf
 new file mode 100644
-index 0000000..a5378a3
+index 0000000..6a4aad3
 --- /dev/null
 +++ b/chirpstack/configuration/mosquitto/acl.conf
-@@ -0,0 +1,7 @@
-+# Internal user (chirpstack + gateway bridges) - full access
+@@ -0,0 +1,9 @@
++# Internal user (chirpstack + gateway bridges) - full access. `#` doesn't
++# match $SYS/..., so the broker stats the exporter reads need their own line.
 +user chirpstack_internal
 +topic readwrite #
++topic read $SYS/#
 +
 +# Node-RED tinkering user - full access to application data
 +user nodered
