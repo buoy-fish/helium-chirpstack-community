@@ -25,7 +25,9 @@ mainSteps:
       timeoutSeconds: "5400"
       runCommand:
         - |
-          set -euo pipefail
+          # SSM runs this with /bin/sh (dash on the box): POSIX only, no
+          # pipefail. deploy/test_ssm_document.sh runs it that way in CI.
+          set -eu
           base=/home/ubuntu/hcc-deploy
           src=$base/src/{{ sha }}
           mkdir -p "$base/src" "$base/runs"; chmod 700 "$base"

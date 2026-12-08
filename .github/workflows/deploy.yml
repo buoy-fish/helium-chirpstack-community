@@ -52,6 +52,17 @@ jobs:
           aws-region: us-east-1
           role-duration-seconds: 7200
 
+      # The document only changes when a person re-runs deploy/aws-setup.sh.
+      # Refuse to deploy with a registered one that differs from the repo's.
+      - name: SSM document matches the repo
+        run: |
+          live=$(aws ssm get-document --name buoy-hcc-console-deploy --document-format YAML --query Content --output text)
+          if [ "$live" != "$(cat deploy/ssm-document.yaml)" ]; then
+            diff <(printf '%s\n' "$live") deploy/ssm-document.yaml || true
+            echo "::error::the registered SSM document differs from deploy/ssm-document.yaml: re-run deploy/aws-setup.sh in CloudShell"
+            exit 1
+          fi
+
       # Deploy, then the 15-minute window, in one SSM command on the box (the
       # box rolls back by itself). Waits past the document's 90-min timeout, so
       # the runner never gives up on a command that's still running.

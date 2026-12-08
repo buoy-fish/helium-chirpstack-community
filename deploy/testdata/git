@@ -1,0 +1,9 @@
+#!/bin/sh
+# Stub git for test_ssm_document.sh: `clone -q URL DIR` makes a checkout whose
+# deploy.sh only reports that it ran; `merge-base` fails for the sha the test
+# uses as "not on packaging"; every other call succeeds.
+case "$1 $*" in
+  clone*) mkdir -p "$4/.git" "$4/deploy"; printf 'echo "reached $*"\n' > "$4/deploy/deploy.sh" ;;
+  *"merge-base --is-ancestor ffffffffffffffffffffffffffffffffffffffff "*) exit 1 ;;
+esac
+exit 0
