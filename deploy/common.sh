@@ -38,8 +38,9 @@ check_http(){
 }
 
 # Devices ChirpStack heard from since epoch $1: every uplink sets
-# device.last_seen_at. (Not the broker exporter: it logs in as a user the
-# broker's ACL doesn't know, so it has reported nothing since June.)
+# device.last_seen_at. (Not the broker exporter: it had no $SYS access and
+# reported nothing from June to December 2026, #22; ChirpStack's own record
+# doesn't depend on it.)
 seen_since(){ q <<<"select count(*) from device where last_seen_at > to_timestamp($1)"; }
 rate(){ python3 -c "import sys; print((float(sys.argv[2]) - float(sys.argv[1])) / float(sys.argv[3]))" "$@"; }
 
