@@ -55,18 +55,29 @@ class SwapImage(unittest.TestCase):
 
 
 class CountsDropped(unittest.TestCase):
-    BEFORE = "tenant|5\ndevice|453\ngateway|19\n"
+    BEFORE = "tenant|5\napplication|30\ndevice|453\ngateway|19\n"
 
     def test_growth_is_fine(self):
-        # Users add devices during the window; only a drop is a purge.
-        self.assertEqual(box.counts_dropped(self.BEFORE, "tenant|5\ndevice|455\ngateway|19\n"), [])
+        self.assertEqual(box.counts_dropped(
+            self.BEFORE, "tenant|5\napplication|31\ndevice|455\ngateway|19\n"), [])
 
-    def test_a_drop_is_named(self):
-        self.assertEqual(box.counts_dropped(self.BEFORE, "tenant|4\ndevice|440\ngateway|19\n"),
-                         ["tenant 5 -> 4", "device 453 -> 440"])
+    def test_any_tenant_or_application_drop_fails(self):
+        # A purge deletes a tenant and cascades; nobody deletes one mid-window.
+        self.assertEqual(box.counts_dropped(
+            self.BEFORE, "tenant|4\napplication|29\ndevice|453\ngateway|19\n"),
+            ["tenant 5 -> 4", "application 30 -> 29"])
+
+    def test_a_user_deleting_a_few_devices_is_fine(self):
+        self.assertEqual(box.counts_dropped(
+            self.BEFORE, "tenant|5\napplication|30\ndevice|450\ngateway|18\n"), [])
+
+    def test_a_large_drop_elsewhere_fails(self):
+        self.assertEqual(box.counts_dropped(
+            self.BEFORE, "tenant|5\napplication|30\ndevice|440\ngateway|19\n"),
+            ["device 453 -> 440"])
 
     def test_a_missing_table_counts_as_a_drop(self):
-        self.assertEqual(box.counts_dropped(self.BEFORE, "tenant|5\ndevice|453\n"),
+        self.assertEqual(box.counts_dropped(self.BEFORE, "tenant|5\napplication|30\ndevice|453\n"),
                          ["gateway 19 -> missing"])
 
 

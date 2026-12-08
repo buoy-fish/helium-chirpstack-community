@@ -21,13 +21,19 @@ cp -a docker-compose.yml "$run/docker-compose.yml.failed"
 cp -a "$run/docker-compose.yml.pre" docker-compose.yml
 [ "$(python3 "$BOX" current-image docker-compose.yml helium)" = "$(cat "$run/image.pre")" ] \
   || die "restored compose doesn't pin $(cat "$run/image.pre")"
-rm -rf /helium/front/*
+clear_dir /helium/front
 cp -a "$run/front.pre/." /helium/front/
 
-T up
-since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-dc up -d helium >/dev/null
-wait_started "$since" || die "the previous console didn't start on the current schema. A person decides: logs (docker compose logs helium), then maybe restore $run/chirpstack.dump"
+# deploy.sh can fail after the swap but before the console restarted: then
+# the old console is still running and restoring the files was enough.
+if [ "$(running_image)" = "$(cat "$run/image.pre")" ]; then
+  echo "the console never switched images; files restored"
+else
+  T up
+  since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  dc up -d helium >/dev/null
+  wait_started "$since" || die "the previous console didn't start on the current schema. A person decides: logs (docker compose logs helium), then maybe restore $run/chirpstack.dump"
+fi
 check_http || die "the previous console fails its checks too"
 if [ -f "$run/textfile.pre" ]; then cp -a "$run/textfile.pre" "$TEXTFILE"; else rm -f "$TEXTFILE"; fi
 T "rolled back to $(cat "$run/image.pre")"

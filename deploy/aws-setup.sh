@@ -34,14 +34,15 @@ if ! aws iam get-open-id-connect-provider --open-id-connect-provider-arn "$provi
 fi
 
 if aws ssm describe-document --region "$region" --name "$doc" >/dev/null 2>&1; then
-  v=$(aws ssm update-document --region "$region" --name "$doc" --document-format YAML \
-        --content "file://$here/ssm-document.yaml" --document-version '$LATEST' \
-        --query DocumentDescription.DocumentVersion --output text 2>/dev/null || true)
-  if [ -n "$v" ]; then
+  if v=$(aws ssm update-document --region "$region" --name "$doc" --document-format YAML \
+           --content "file://$here/ssm-document.yaml" --document-version '$LATEST' \
+           --query DocumentDescription.DocumentVersion --output text 2>&1); then
     aws ssm update-document-default-version --region "$region" --name "$doc" --document-version "$v" >/dev/null
     echo "updated $doc to version $v"
-  else
+  elif grep -q DuplicateDocumentContent <<<"$v"; then
     echo "$doc unchanged"
+  else
+    echo "update-document failed: $v" >&2; exit 1
   fi
 else
   aws ssm create-document --region "$region" --name "$doc" --document-type Command \
@@ -68,8 +69,9 @@ JSON
 )
 if aws iam get-role --role-name "$role" >/dev/null 2>&1; then
   aws iam update-assume-role-policy --role-name "$role" --policy-document "$trust"
+  aws iam update-role --role-name "$role" --max-session-duration 7200
 else
-  aws iam create-role --role-name "$role" --assume-role-policy-document "$trust" \
+  aws iam create-role --role-name "$role" --assume-role-policy-document "$trust" --max-session-duration 7200 \
     --description "GitHub $repo production: run $doc on the console box (ADR-0024)" >/dev/null
   echo "created role $role"
 fi

@@ -36,9 +36,10 @@ check_http(){
   return 1
 }
 
-# Messages through the box's broker, from the mosquitto exporter. A console
-# deploy doesn't touch that path, so this is a sanity check, not the main one.
-broker_received(){ curl -sf -m5 http://127.0.0.1:9101/metrics | python3 "$BOX" counter broker_messages_received; }
+# PUBLISH messages into the box's broker (bridges' uplinks among them; not
+# keepalives), from the mosquitto exporter. A console deploy doesn't touch that
+# path, so this is a sanity check, not the main one.
+broker_received(){ curl -sf -m5 http://127.0.0.1:9101/metrics | python3 "$BOX" counter broker_publish_messages_received; }
 rate(){ python3 -c "import sys; print((float(sys.argv[2]) - float(sys.argv[1])) / float(sys.argv[3]))" "$@"; }
 
 wait_started(){  # SINCE: the console logged a clean start after it
@@ -48,7 +49,16 @@ wait_started(){  # SINCE: the console logged a clean start after it
   done
   return 1
 }
-purge_lines(){ dc logs --no-log-prefix --since "$1" helium | grep -ciE 'purge' || true; }
+# Only the lines for a purge that deletes something (UserService.cleanUsers);
+# "... we keep it" is the job deciding not to.
+purge_lines(){
+  dc logs --no-log-prefix --since "$1" helium \
+    | grep -E '\[userService\] Purge (tenant .* for (banned|expired) user|banned user|expired user)' \
+    | grep -cv 'we keep it' || true
+}
+running_image(){ docker inspect -f '{{.Config.Image}}' "$(dc ps -q helium)"; }
+container_state(){ docker inspect -f '{{.State.Running}} {{.Id}} {{.State.StartedAt}}' "$(dc ps -q helium)"; }
+clear_dir(){ find "$1" -mindepth 1 -delete; }  # dotfiles too
 
 # What the box runs, for the monitor (ADR-0024 §5); node_exporter reads it.
 write_textfile(){

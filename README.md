@@ -43,7 +43,8 @@ runs, as root on the box:
   only the console. A failure after the swap rolls back by itself.
 - `deploy/watch.sh`: 15 minutes of checks. The same container is still up,
   status 200 and the Access shim's 403, no table shrank, no purge lines, and
-  uplinks above a quarter of the baseline. If any check fails, the workflow runs:
+  broker publishes above a quarter of the baseline. If any check fails, it runs,
+  on the box (so a cancelled job can't skip it):
 - `deploy/rollback.sh`: puts back the previous image line and front, not the
   database (`ddl-auto=update` only adds), so nothing written since is lost.
   Restoring the run's `chirpstack.dump` is a person's call.

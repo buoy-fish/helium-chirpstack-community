@@ -57,14 +57,23 @@ def _counts(text):
     return dict(line.split("|", 1) for line in text.splitlines() if "|" in line)
 
 
+# A purge deletes a tenant and its applications (cascading to devices and
+# gateways), so any drop there fails. Users do delete a device or a gateway
+# now and then, so other tables may lose up to SMALL_DROP rows in the window.
+STRICT_TABLES = {"tenant", "application"}
+SMALL_DROP = 5
+
+
 def counts_dropped(before, after):
-    """Tables whose row count fell. Growth is normal; a drop is how a purge shows."""
+    """Tables whose row count fell more than users plausibly delete in 15 min."""
     b, a = _counts(before), _counts(after)
     out = []
     for table, n in b.items():
         if table not in a:
             out.append(f"{table} {n} -> missing")
-        elif int(a[table]) < int(n):
+            continue
+        allowed = 0 if table in STRICT_TABLES else SMALL_DROP
+        if int(n) - int(a[table]) > allowed:
             out.append(f"{table} {n} -> {a[table]}")
     return out
 

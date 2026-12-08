@@ -6,12 +6,18 @@
 # and /helium/front; every other box file is kept. Everything before the swap
 # only reads, so a failure there leaves the box as it was. A failure after the
 # swap runs rollback.sh before exiting. The uplink path (bridges, mosquitto,
-# ChirpStack) isn't restarted.
+# ChirpStack) isn't restarted. It keeps the last 3 runs' dirs (dumps included).
 set -euo pipefail
 . "$(dirname "$0")/common.sh"
 sha=${1:?usage: deploy.sh SHA RUN_DIR}
 run=${2:?usage: deploy.sh SHA RUN_DIR}
 [ ! -e "$run" ] || die "$run exists: one run dir per workflow run"
+# Disk: keep the 2 newest earlier runs (each holds a full dump) and only this
+# commit's checkout. The box also hosts production Postgres.
+base=$(dirname "$(dirname "$run")")
+find "$base/runs" -mindepth 1 -maxdepth 1 -type d -printf '%T@ %p\n' 2>/dev/null \
+  | sort -rn | tail -n +3 | cut -d' ' -f2- | xargs -r rm -rf
+find "$base/src" -mindepth 1 -maxdepth 1 -type d ! -name "$(basename "$SRC")" -exec rm -rf {} +
 mkdir -p "$run"; chmod 700 "$run"
 exec > >(tee -a "$run/deploy.log") 2>&1
 echo "$sha" > "$run/sha"
@@ -27,6 +33,7 @@ echo "image $digest"
 python3 "$SRC/ci/box_config_diff.py" --box /helium --src "$SRC/build/src" \
   --write-front-env "$run/front.env" > "$run/box-config.txt"
 "$SRC/ci/build-front.sh" "$run/front.env" "$run/front.tgz" >/dev/null
+rm -rf "$SRC/build"  # upstream clone + node_modules; the packed front is in $run
 echo "front $run/front.tgz"
 
 T precheck
@@ -66,7 +73,7 @@ trap on_exit EXIT
 python3 "$BOX" swap-image docker-compose.yml helium "$digest"
 changed=$(diff "$run/docker-compose.yml.pre" docker-compose.yml | grep -c '^>' || true)
 [ "$changed" = 1 ] || die "expected 1 changed line in docker-compose.yml, got $changed"
-rm -rf /helium/front/*
+clear_dir /helium/front
 tar -xzf "$run/front.tgz" -C /helium/front
 [ -s /helium/front/index.html ] && [ -d /helium/front/_nuxt ] || die "front did not unpack as expected"
 
@@ -76,7 +83,8 @@ echo "$since" > "$run/since"
 dc up -d helium >/dev/null
 wait_started "$since" || die "console not started after 10 min"
 check_http || die "the new console fails its checks"
+container_state > "$run/container"  # watch.sh fails on any restart after this
 write_textfile "$sha"
 swapped=finished
 T finished
-echo "deployed $sha ($digest); window next: watch.sh $sha $run"
+echo "deployed $sha ($digest); next: watch.sh $sha $run"
