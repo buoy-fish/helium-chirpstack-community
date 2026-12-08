@@ -50,7 +50,7 @@ runs, as root on the box:
 
 Run dirs: `/home/ubuntu/hcc-deploy/runs/<GitHub run id>` (logs, the dump, the
 pre-deploy files). After a deploy the box reports
-`hcc_console_deployed_info{sha}` through node_exporter. `deploy/box.py` holds
+`buoy_deployed_info{service="hcc-console",sha}` through node_exporter (monitoring alerts with `DeployBehindBranch`). `deploy/box.py` holds
 the decisions, tested by `deploy/test_box.py` in `ci/run.sh`. One-time AWS setup
 (Tier 2, CloudShell): `deploy/aws-setup.sh`; re-run it after changing the SSM
 document.

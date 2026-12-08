@@ -53,7 +53,7 @@ purge_lines(){ dc logs --no-log-prefix --since "$1" helium | grep -ciE 'purge' |
 # What the box runs, for the monitor (ADR-0024 §5); node_exporter reads it.
 write_textfile(){
   local tmp=$TEXTFILE.$$
-  printf '# HELP hcc_console_deployed_info The packaging commit the console box runs (ADR-0024).\n# TYPE hcc_console_deployed_info gauge\nhcc_console_deployed_info{sha="%s"} 1\n' "$1" > "$tmp"
+  printf '# HELP buoy_deployed_info The commit each service on this box runs (ADR-0024).\n# TYPE buoy_deployed_info gauge\nbuoy_deployed_info{service="hcc-console",sha="%s"} 1\n' "$1" > "$tmp"
   chmod 644 "$tmp"
   mv "$tmp" "$TEXTFILE"
 }
