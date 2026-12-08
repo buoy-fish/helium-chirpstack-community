@@ -5,7 +5,7 @@
 #
 #   curl -fsSLO https://raw.githubusercontent.com/buoy-fish/helium-chirpstack-community/<sha>/deploy/aws-setup.sh
 #   curl -fsSLO https://raw.githubusercontent.com/buoy-fish/helium-chirpstack-community/<sha>/deploy/ssm-document.yaml
-#   less aws-setup.sh ssm-document.yaml   # read both first
+#   cat ssm-document.yaml aws-setup.sh    # read both first (no pager: paste lines one at a time)
 #   bash aws-setup.sh
 #
 # Creates, if missing:

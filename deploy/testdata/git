@@ -1,0 +1,8 @@
+#!/bin/sh
+# Stub git for test_ssm_document.sh: `clone -q URL DIR` makes a checkout whose
+# deploy.sh only reports that it ran; every other call succeeds.
+if [ "$1" = clone ]; then
+  mkdir -p "$4/.git" "$4/deploy"
+  printf 'echo "reached $*"\n' > "$4/deploy/deploy.sh"
+fi
+exit 0
