@@ -15,6 +15,11 @@ docker run --rm -v "$root":/w:ro -e SRC=/w/build/src python:3.12-slim \
   python3 /w/ci/test_box_config.py -v
 docker run --rm -v "$root":/w:ro python:3.12-slim python3 /w/ci/test_box_config_diff.py
 
+echo "== deploy scripts (ADR-0024): decisions + shellcheck"
+# python:3.8 = the oldest the box may have; box.py must stay stdlib-only.
+docker run --rm -v "$root":/w:ro python:3.8-slim python3 /w/deploy/test_box.py
+docker run --rm -v "$root":/w:ro -w /w koalaman/shellcheck:stable -x -S warning deploy/*.sh
+
 echo "== upstream guards: background jobs and ChirpStack delete paths"
 docker run --rm -v "$root":/w:ro -e SRC=/w/build/src python:3.12-slim \
   python3 /w/ci/test_upstream_guards.py -v

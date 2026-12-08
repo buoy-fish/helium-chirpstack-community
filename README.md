@@ -23,12 +23,40 @@ holds no copy of upstream's source.
 2. **Patch checks** run on that PR. Red means stop.
 3. A human merges these bump PRs until the pipeline has proven itself.
 4. A merge to `packaging` runs the same checks, then pushes the tested image
-   (see Deploying). Rolling it out to the box is a human step with a rehearsal
-   first; nothing deploys automatically.
+   (see Deploying).
+5. **Deploy console** (`.github/workflows/deploy.yml`, buoy-services ADR-0024)
+   rolls it out: started by hand, approved by a person in the `production`
+   environment.
 
 Run a bump by hand with `ci/bump.sh [sha]`, or dispatch the workflow with a `ref`.
 
 ## Deploying
+
+**The deploy job** (`deploy/`, ADR-0024). The workflow reaches the box only
+through SSM, as a role that may run one document (`deploy/ssm-document.yaml`)
+on one instance. The document fetches this repo at a commit on `packaging` and
+runs, as root on the box:
+
+- `deploy/deploy.sh`: builds the front on the box from the running front's
+  values, checks the console, measures the uplink baseline, dumps the database,
+  then changes only the `helium` image line and `/helium/front`, and restarts
+  only the console. A failure after the swap rolls back by itself.
+- `deploy/watch.sh`: 15 minutes of checks. The same container is still up,
+  status 200 and the Access shim's 403, no table shrank, no purge lines, and
+  uplinks above a quarter of the baseline. If any check fails, the workflow runs:
+- `deploy/rollback.sh`: puts back the previous image line and front, not the
+  database (`ddl-auto=update` only adds), so nothing written since is lost.
+  Restoring the run's `chirpstack.dump` is a person's call.
+
+Run dirs: `/home/ubuntu/hcc-deploy/runs/<GitHub run id>` (logs, the dump, the
+pre-deploy files). After a deploy the box reports
+`hcc_console_deployed_info{sha}` through node_exporter. `deploy/box.py` holds
+the decisions, tested by `deploy/test_box.py` in `ci/run.sh`. One-time AWS setup
+(Tier 2, CloudShell): `deploy/aws-setup.sh`; re-run it after changing the SSM
+document.
+
+The manual steps below are what the job automates; use them only when the job
+can't run.
 
 **Console image.** Each push to `packaging` pushes
 `ghcr.io/buoy-fish/hcc-console:<packaging sha>` and `:packaging`. The run

@@ -1,0 +1,65 @@
+name: Deploy console
+
+# Deploys one packaging commit's image and front to the console box, watches
+# it for 15 minutes, and rolls back by itself if the window fails (ADR-0024 in
+# buoy-services). Started by hand; the production environment waits for a
+# person's approval. The box is reached only through SSM, as a role that may
+# run one document on one instance.
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: "packaging commit to deploy (default: packaging head)"
+        required: false
+
+permissions:
+  contents: read
+  id-token: write
+
+# One deploy at a time, and never cancel one mid-swap.
+concurrency:
+  group: deploy-console
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: packaging
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Pick the commit
+        id: pick
+        env:
+          INPUT: ${{ inputs.sha }}
+        run: |
+          [[ -z "$INPUT" || "$INPUT" =~ ^[0-9a-f]{7,40}$ ]] || { echo "::error::sha must be a hex commit id"; exit 1; }
+          sha=$(git rev-parse --verify "${INPUT:-origin/packaging}^{commit}")
+          git merge-base --is-ancestor "$sha" origin/packaging || { echo "::error::$sha is not on packaging"; exit 1; }
+          docker manifest inspect "ghcr.io/buoy-fish/hcc-console:$sha" >/dev/null \
+            || { echo "::error::no published image for $sha (did its publish job pass?)"; exit 1; }
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "Deploying \`$sha\`" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: us-east-1
+
+      - name: Deploy
+        run: deploy/ssm-run.sh deploy "${{ steps.pick.outputs.sha }}" "$GITHUB_RUN_ID"
+
+      - name: Watch for 15 minutes
+        id: watch
+        run: deploy/ssm-run.sh watch "${{ steps.pick.outputs.sha }}" "$GITHUB_RUN_ID"
+
+      - name: Roll back
+        if: failure() && steps.watch.outcome == 'failure'
+        run: |
+          deploy/ssm-run.sh rollback "${{ steps.pick.outputs.sha }}" "$GITHUB_RUN_ID"
+          echo "Rolled back: the window failed. See the watch step." >> "$GITHUB_STEP_SUMMARY"

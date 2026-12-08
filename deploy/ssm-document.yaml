@@ -1,0 +1,40 @@
+# SSM Command document buoy-hcc-console-deploy (ADR-0024 §4). The deploy role
+# may run only this document, only on the console box. It fetches this public
+# repo at one packaging commit and runs one of its deploy scripts as root.
+# deploy/aws-setup.sh registers it; a change here needs that script re-run
+# (a person, in CloudShell), so CI changes alone can't widen what runs.
+schemaVersion: "2.2"
+description: Deploy, watch or roll back one helium-chirpstack-community packaging commit on the console box (ADR-0024).
+parameters:
+  action:
+    type: String
+    allowedPattern: "^(deploy|watch|rollback)$"
+  sha:
+    type: String
+    description: A full commit id on the packaging branch.
+    allowedPattern: "^[0-9a-f]{40}$"
+  runId:
+    type: String
+    description: The GitHub Actions run id; names the run directory.
+    allowedPattern: "^[0-9]{1,20}$"
+mainSteps:
+  - action: aws:runShellScript
+    name: run
+    inputs:
+      timeoutSeconds: "3600"
+      runCommand:
+        - |
+          set -euo pipefail
+          base=/home/ubuntu/hcc-deploy
+          src=$base/src/{{ sha }}
+          mkdir -p "$base/src" "$base/runs"; chmod 700 "$base"
+          if [ ! -d "$src/.git" ]; then
+            git clone -q https://github.com/buoy-fish/helium-chirpstack-community "$src"
+          fi
+          git -C "$src" fetch -q origin packaging
+          # GitHub serves a fork's commits through the parent repo, so a commit
+          # id alone proves nothing. It must be on packaging.
+          git -C "$src" merge-base --is-ancestor {{ sha }} origin/packaging \
+            || { echo "{{ sha }} is not on packaging" >&2; exit 1; }
+          git -C "$src" checkout -q --detach {{ sha }}
+          exec bash "$src/deploy/{{ action }}.sh" {{ sha }} "$base/runs/{{ runId }}"

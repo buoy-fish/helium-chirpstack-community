@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+# Deploys one packaging commit's console image and front to the console box
+# (ADR-0024). The SSM document runs it as root:  deploy.sh SHA RUN_DIR
+#
+# It changes only the helium service's image line in /helium/docker-compose.yml
+# and /helium/front; every other box file is kept. Everything before the swap
+# only reads, so a failure there leaves the box as it was. A failure after the
+# swap runs rollback.sh before exiting. The uplink path (bridges, mosquitto,
+# ChirpStack) isn't restarted.
+set -euo pipefail
+. "$(dirname "$0")/common.sh"
+sha=${1:?usage: deploy.sh SHA RUN_DIR}
+run=${2:?usage: deploy.sh SHA RUN_DIR}
+[ ! -e "$run" ] || die "$run exists: one run dir per workflow run"
+mkdir -p "$run"; chmod 700 "$run"
+exec > >(tee -a "$run/deploy.log") 2>&1
+echo "$sha" > "$run/sha"
+
+T prepare
+image=ghcr.io/buoy-fish/hcc-console:$sha
+docker pull -q "$image" >/dev/null || die "can't pull $image (only packaging commits are published)"
+digest=$(docker image inspect --format '{{index .RepoDigests 0}}' "$image")
+echo "image $digest"
+"$SRC/ci/apply.sh" >/dev/null
+# The front bakes in the box's own values (map key included), read from the
+# front running now; they never leave the box.
+python3 "$SRC/ci/box_config_diff.py" --box /helium --src "$SRC/build/src" \
+  --write-front-env "$run/front.env" > "$run/box-config.txt"
+"$SRC/ci/build-front.sh" "$run/front.env" "$run/front.tgz" >/dev/null
+echo "front $run/front.tgz"
+
+T precheck
+[ -d "$TEXTFILE_DIR" ] || die "no $TEXTFILE_DIR (node_exporter textfile collector)"
+old=$(python3 "$BOX" current-image docker-compose.yml helium)
+[ "$old" != "$digest" ] || die "the box already runs $digest"
+echo "$old" > "$run/image.pre"
+check_http || die "the console fails its checks before the deploy; fix that first"
+counts > "$run/counts-before.txt"; cat "$run/counts-before.txt"
+# Baseline uplink rate over 2 minutes; the window compares against it.
+m0=$(broker_received) || die "no broker_messages_received from the mosquitto exporter"
+sleep 120
+m1=$(broker_received) || die "mosquitto exporter stopped answering"
+rate "$m0" "$m1" 120 > "$run/baseline-rate"
+echo "baseline $(cat "$run/baseline-rate") msgs/s"
+[ -f "$TEXTFILE" ] && cp -a "$TEXTFILE" "$run/textfile.pre"
+
+T dump
+# Online and consistent (pg_dump reads one snapshot). Restoring it is a
+# person's call, never automatic: see rollback.sh.
+dc exec -T postgres pg_dump -U postgres -Fc chirpstack > "$run/chirpstack.dump"
+chmod 600 "$run/chirpstack.dump"
+[ -s "$run/chirpstack.dump" ] || die "empty dump"
+
+T swap
+cp -a docker-compose.yml "$run/docker-compose.yml.pre"
+cp -a /helium/front "$run/front.pre"
+swapped=yes
+on_exit(){
+  local rc=$?
+  if [ "$rc" != 0 ] && [ "$swapped" = yes ]; then
+    echo "!! deploy failed after the swap: rolling back"
+    "$SRC/deploy/rollback.sh" "$sha" "$run" || true
+  fi
+}
+trap on_exit EXIT
+python3 "$BOX" swap-image docker-compose.yml helium "$digest"
+changed=$(diff "$run/docker-compose.yml.pre" docker-compose.yml | grep -c '^>' || true)
+[ "$changed" = 1 ] || die "expected 1 changed line in docker-compose.yml, got $changed"
+rm -rf /helium/front/*
+tar -xzf "$run/front.tgz" -C /helium/front
+[ -s /helium/front/index.html ] && [ -d /helium/front/_nuxt ] || die "front did not unpack as expected"
+
+T up
+since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+echo "$since" > "$run/since"
+dc up -d helium >/dev/null
+wait_started "$since" || die "console not started after 10 min"
+check_http || die "the new console fails its checks"
+write_textfile "$sha"
+swapped=finished
+T finished
+echo "deployed $sha ($digest); window next: watch.sh $sha $run"
