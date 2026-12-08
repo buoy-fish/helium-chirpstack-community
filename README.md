@@ -44,8 +44,9 @@ runs, as root on the box:
   only the console. A failure after the swap rolls back by itself.
 - `deploy/watch.sh` (deploy.sh hands off to it): 15 minutes of checks. The same container is still up,
   status 200 and the Access shim's 403, no table shrank, no purge lines, and
-  devices heard from (`device.last_seen_at`) at a quarter of the baseline rate
-  or more, checked every 5 minutes. If any check fails or
+  devices heard from (`device.last_seen_at`): each 5-minute block counted on
+  its own, and two blocks in a row under a quarter of the baseline rate fail
+  (no check under 15 devices per 15 minutes). If any check fails or
   can't run, it runs, on the box (so a cancelled job can't skip it):
 - `deploy/rollback.sh`: puts back the previous image line and front, not the
   database (`ddl-auto=update` only adds), so nothing written since is lost.

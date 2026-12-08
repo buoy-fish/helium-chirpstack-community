@@ -87,25 +87,30 @@ class CountsDropped(unittest.TestCase):
                          ["gateway 19 -> missing"])
 
 
-class UplinkRate(unittest.TestCase):
-    # Rates are devices heard from (device.last_seen_at) per second.
-    # Measured 2026-12-08 3 a.m.: 25 devices in 15 minutes, 109 in the hour.
+class UplinkBlocks(unittest.TestCase):
+    # Rates are devices heard from (device.last_seen_at) per second, one per
+    # 5-minute block of the window. Measured 2026-12-08 3 a.m.: 25 devices in
+    # 15 minutes, 109 in the hour: ~8 per block, floor ~2.1.
     NIGHT = 25 / 900
+    OK, LOW = 3 / 300, 2 / 300
 
-    def test_a_quarter_of_the_baseline_or_more_passes(self):
-        # A quarter of 25 per 15 min is ~2.1 per 5 min (about 8 expected).
-        self.assertTrue(box.rate_ok(baseline=self.NIGHT, now=3 / 300))
+    def test_every_block_at_a_quarter_or_more_passes(self):
+        self.assertTrue(box.blocks_ok(self.NIGHT, [self.OK, self.OK, self.OK]))
 
-    def test_no_devices_for_five_minutes_fails(self):
-        self.assertFalse(box.rate_ok(baseline=self.NIGHT, now=0.0))
+    def test_one_low_block_is_chance(self):
+        self.assertTrue(box.blocks_ok(self.NIGHT, [self.LOW, self.OK, self.LOW]))
 
-    def test_less_than_a_quarter_fails(self):
-        self.assertFalse(box.rate_ok(baseline=self.NIGHT, now=2 / 300))
+    def test_two_low_blocks_in_a_row_fail(self):
+        self.assertFalse(box.blocks_ok(self.NIGHT, [self.OK, self.LOW, 0.0]))
+
+    def test_an_outage_after_the_first_block_fails(self):
+        # Devices heard early must not hide uplinks that stopped later.
+        self.assertFalse(box.blocks_ok(self.NIGHT, [10 / 300, 0.0, 0.0]))
 
     def test_a_quiet_baseline_cant_fail(self):
-        # Under 5 devices in 15 minutes there's nothing to compare against;
-        # the other checks still run.
-        self.assertTrue(box.rate_ok(baseline=4 / 900, now=0.0))
+        # Under 15 devices in 15 minutes a block expects under 5, so an empty
+        # one is chance; the other checks still run.
+        self.assertTrue(box.blocks_ok(14 / 900, [0.0, 0.0, 0.0]))
 
 
 if __name__ == "__main__":
