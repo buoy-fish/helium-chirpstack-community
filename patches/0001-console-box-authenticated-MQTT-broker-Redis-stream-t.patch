@@ -153,10 +153,10 @@ index 070eafc..9d80082 100644
  [integration.mqtt]
  event_topic_template="us915_1/gateway/{{ .GatewayID }}/event/{{ .EventType }}"
 diff --git a/chirpstack/configuration/chirpstack/chirpstack.toml b/chirpstack/configuration/chirpstack/chirpstack.toml
-index 0c4b216..641ed7d 100644
+index c5f52d4..313f58f 100644
 --- a/chirpstack/configuration/chirpstack/chirpstack.toml
 +++ b/chirpstack/configuration/chirpstack/chirpstack.toml
-@@ -129,6 +129,8 @@
+@@ -136,6 +136,8 @@
    [integration.mqtt]
      server="tcp://$MQTT_BROKER_HOST:1883/"
      json=true
@@ -882,10 +882,10 @@ index ff4e1a5..64bbe0f 100644
  autosave_interval 120
  persistence true
 diff --git a/chirpstack/docker-compose.yml b/chirpstack/docker-compose.yml
-index 656a223..e9a7e23 100644
+index ec48836..2680af7 100644
 --- a/chirpstack/docker-compose.yml
 +++ b/chirpstack/docker-compose.yml
-@@ -214,9 +214,14 @@ services:
+@@ -213,9 +213,14 @@ services:
      image: eclipse-mosquitto:2
      restart: unless-stopped
      ports:
@@ -901,7 +901,7 @@ index 656a223..e9a7e23 100644
        - /helium/mosquitto:/mosquitto/data
      logging: *logs
  
-@@ -252,7 +257,7 @@ services:
+@@ -251,7 +256,7 @@ services:
    mosquitto_exporter:
      image: sapcc/mosquitto-exporter:latest
      restart: unless-stopped

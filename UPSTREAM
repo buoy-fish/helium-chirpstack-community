@@ -4,4 +4,4 @@
 # Changing UPSTREAM_REPO? Change `upstream` for this repo in
 # buoy-fish/monitoring scripts/repos.json too.
 UPSTREAM_REPO=disk91/helium-chirpstack-community
-UPSTREAM_REF=b31a2945ca35a9f20b62678113f61b26b2b1f184
+UPSTREAM_REF=85d37a6b1d4570cf8f41513323ca2750b6db7f6d
