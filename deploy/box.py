@@ -57,10 +57,11 @@ def _counts(text):
     return dict(line.split("|", 1) for line in text.splitlines() if "|" in line)
 
 
-# A purge deletes a tenant and its applications (cascading to devices and
-# gateways), so any drop there fails. Users do delete a device or a gateway
-# now and then, so other tables may lose up to SMALL_DROP rows in the window.
-STRICT_TABLES = {"tenant", "application"}
+# A purge deletes a user, their tenant and its applications (cascading to
+# devices and gateways), so any drop there fails; so does an API key. Users do
+# delete a device or a gateway now and then, so other tables may lose up to
+# SMALL_DROP rows in the window. A false rollback costs a minute, no data.
+STRICT_TABLES = {"tenant", "application", "user", "api_key"}
 SMALL_DROP = 5
 
 

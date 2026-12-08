@@ -25,7 +25,7 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     environment: production
-    timeout-minutes: 90
+    timeout-minutes: 100
     steps:
       - uses: actions/checkout@v4
         with:
@@ -50,24 +50,22 @@ jobs:
         with:
           role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
           aws-region: us-east-1
-          role-duration-seconds: 5400
+          role-duration-seconds: 7200
 
-      # Front build + 2-min baseline + console start: well under 45 min.
-      - name: Deploy
-        run: deploy/ssm-run.sh deploy "${{ steps.pick.outputs.sha }}" "$GITHUB_RUN_ID" 2700
-
-      # 15-min window, plus up to 10 min for the box's own rollback.
-      - name: Watch for 15 minutes
-        id: watch
-        run: deploy/ssm-run.sh watch "${{ steps.pick.outputs.sha }}" "$GITHUB_RUN_ID" 1800
+      # Deploy, then the 15-minute window, in one SSM command on the box (the
+      # box rolls back by itself). Waits past the document's 90-min timeout, so
+      # the runner never gives up on a command that's still running.
+      - name: Deploy and watch
+        id: deploy
+        run: deploy/ssm-run.sh deploy "${{ steps.pick.outputs.sha }}" "$GITHUB_RUN_ID" 5500
 
       - name: Summary
-        if: always() && steps.watch.outcome != 'skipped'
+        if: always() && steps.deploy.outcome != 'skipped'
         env:
-          OUTCOME: ${{ steps.watch.outcome }}
+          OUTCOME: ${{ steps.deploy.outcome }}
         run: |
           if [ "$OUTCOME" = success ]; then
-            echo "Window passed: the box runs it." >> "$GITHUB_STEP_SUMMARY"
+            echo "Deployed, and the 15-minute window passed." >> "$GITHUB_STEP_SUMMARY"
           else
-            echo "Window failed: the box rolled back (see the watch step's output)." >> "$GITHUB_STEP_SUMMARY"
+            echo "Failed. The step's output says where, and whether the box rolled back (ROLLED BACK / ROLLBACK FAILED)." >> "$GITHUB_STEP_SUMMARY"
           fi

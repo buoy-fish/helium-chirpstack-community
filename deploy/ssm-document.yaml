@@ -8,6 +8,7 @@ description: Deploy, watch or roll back one helium-chirpstack-community packagin
 parameters:
   action:
     type: String
+    description: deploy (then the 15-minute watch); watch and rollback alone are for a person.
     allowedPattern: "^(deploy|watch|rollback)$"
   sha:
     type: String
@@ -21,13 +22,17 @@ mainSteps:
   - action: aws:runShellScript
     name: run
     inputs:
-      timeoutSeconds: "3600"
+      timeoutSeconds: "5400"
       runCommand:
         - |
           set -euo pipefail
           base=/home/ubuntu/hcc-deploy
           src=$base/src/{{ sha }}
           mkdir -p "$base/src" "$base/runs"; chmod 700 "$base"
+          # One deploy, watch or rollback at a time on this box; the lock is
+          # held through the checkout and until the script (and the watch deploy.sh hands off to) ends.
+          exec 9>"$base/lock"
+          flock -n 9 || { echo "another deploy, watch or rollback is running" >&2; exit 1; }
           if [ ! -d "$src/.git" ]; then
             git clone -q https://github.com/buoy-fish/helium-chirpstack-community "$src"
           fi

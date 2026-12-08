@@ -67,6 +67,12 @@ class CountsDropped(unittest.TestCase):
             self.BEFORE, "tenant|4\napplication|29\ndevice|453\ngateway|19\n"),
             ["tenant 5 -> 4", "application 30 -> 29"])
 
+    def test_any_user_or_api_key_drop_fails(self):
+        # A purge deletes the user too.
+        before = "user|40\napi_key|3\ndevice|453\n"
+        self.assertEqual(box.counts_dropped(before, "user|39\napi_key|2\ndevice|453\n"),
+                         ["user 40 -> 39", "api_key 3 -> 2"])
+
     def test_a_user_deleting_a_few_devices_is_fine(self):
         self.assertEqual(box.counts_dropped(
             self.BEFORE, "tenant|5\napplication|30\ndevice|450\ngateway|18\n"), [])

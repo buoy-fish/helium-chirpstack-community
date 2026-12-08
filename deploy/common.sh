@@ -49,12 +49,11 @@ wait_started(){  # SINCE: the console logged a clean start after it
   done
   return 1
 }
-# Only the lines for a purge that deletes something (UserService.cleanUsers);
-# "... we keep it" is the job deciding not to.
+# Any purge line except "... we keep it" (UserService.cleanUsers deciding not
+# to delete). Broad on purpose: if upstream rewords its messages, this fails
+# closed (a rollback), never open.
 purge_lines(){
-  dc logs --no-log-prefix --since "$1" helium \
-    | grep -E '\[userService\] Purge (tenant .* for (banned|expired) user|banned user|expired user)' \
-    | grep -cv 'we keep it' || true
+  dc logs --no-log-prefix --since "$1" helium | grep -i 'purge' | grep -cv 'we keep it' || true
 }
 running_image(){ docker inspect -f '{{.Config.Image}}' "$(dc ps -q helium)"; }
 container_state(){ docker inspect -f '{{.State.Running}} {{.Id}} {{.State.StartedAt}}' "$(dc ps -q helium)"; }
@@ -63,7 +62,7 @@ clear_dir(){ find "$1" -mindepth 1 -delete; }  # dotfiles too
 # What the box runs, for the monitor (ADR-0024 §5); node_exporter reads it.
 write_textfile(){
   local tmp=$TEXTFILE.$$
-  printf '# HELP buoy_deployed_info The commit each service on this box runs (ADR-0024).\n# TYPE buoy_deployed_info gauge\nbuoy_deployed_info{service="hcc-console",sha="%s"} 1\n' "$1" > "$tmp"
+  printf '# HELP buoy_deployed_info The commit each service on this box runs (ADR-0024).\n# TYPE buoy_deployed_info gauge\nbuoy_deployed_info{deploy="hcc-console",sha="%s"} 1\n' "$1" > "$tmp"
   chmod 644 "$tmp"
   mv "$tmp" "$TEXTFILE"
 }

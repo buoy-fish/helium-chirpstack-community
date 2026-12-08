@@ -5,7 +5,8 @@
 # It changes only the helium service's image line in /helium/docker-compose.yml
 # and /helium/front; every other box file is kept. Everything before the swap
 # only reads, so a failure there leaves the box as it was. A failure after the
-# swap runs rollback.sh before exiting. The uplink path (bridges, mosquitto,
+# swap runs rollback.sh before exiting. Once the console is up it execs
+# watch.sh (the 15-minute window). The uplink path (bridges, mosquitto,
 # ChirpStack) isn't restarted. It keeps the last 3 runs' dirs (dumps included).
 set -euo pipefail
 . "$(dirname "$0")/common.sh"
@@ -87,4 +88,7 @@ container_state > "$run/container"  # watch.sh fails on any restart after this
 write_textfile "$sha"
 swapped=finished
 T finished
-echo "deployed $sha ($digest); next: watch.sh $sha $run"
+echo "deployed $sha ($digest)"
+# Straight into the window, in this same command: a deploy that lands is always
+# watched, even if the runner that started it has gone.
+exec "$SRC/deploy/watch.sh" "$sha" "$run"

@@ -41,17 +41,17 @@ runs, as root on the box:
   values, checks the console, measures the uplink baseline, dumps the database,
   then changes only the `helium` image line and `/helium/front`, and restarts
   only the console. A failure after the swap rolls back by itself.
-- `deploy/watch.sh`: 15 minutes of checks. The same container is still up,
+- `deploy/watch.sh` (deploy.sh hands off to it): 15 minutes of checks. The same container is still up,
   status 200 and the Access shim's 403, no table shrank, no purge lines, and
-  broker publishes above a quarter of the baseline. If any check fails, it runs,
-  on the box (so a cancelled job can't skip it):
+  broker publishes above a quarter of the baseline. If any check fails or
+  can't run, it runs, on the box (so a cancelled job can't skip it):
 - `deploy/rollback.sh`: puts back the previous image line and front, not the
   database (`ddl-auto=update` only adds), so nothing written since is lost.
   Restoring the run's `chirpstack.dump` is a person's call.
 
 Run dirs: `/home/ubuntu/hcc-deploy/runs/<GitHub run id>` (logs, the dump, the
 pre-deploy files). After a deploy the box reports
-`buoy_deployed_info{service="hcc-console",sha}` through node_exporter (monitoring alerts with `DeployBehindBranch`). `deploy/box.py` holds
+`buoy_deployed_info{deploy="hcc-console",sha}` through node_exporter (monitoring alerts with `DeployBehindBranch`). `deploy/box.py` holds
 the decisions, tested by `deploy/test_box.py` in `ci/run.sh`. One-time AWS setup
 (Tier 2, CloudShell): `deploy/aws-setup.sh`; re-run it after changing the SSM
 document.
