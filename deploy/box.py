@@ -79,25 +79,23 @@ def counts_dropped(before, after):
     return out
 
 
-def counter(metrics, name):
-    """One unlabelled sample from Prometheus text, matched by exact name."""
-    for line in metrics.splitlines():
-        parts = line.split()
-        if len(parts) == 2 and parts[0] == name:
-            return float(parts[1])
-    raise Refused(f"no {name} in the metrics")
-
-
-# Ceiling: one floor for all hours. Uplinks are bursty and follow the fleet's
-# schedule, so a 5-minute window can dip below a quarter of the baseline with
-# nothing wrong. If that false-rolls-back, compare with the same hour of the
-# previous day (from Prometheus) instead of the minutes before the deploy.
+# Rates are distinct devices ChirpStack heard from (device.last_seen_at) per
+# second: the baseline over the 15 minutes before the deploy, then one per
+# 5-minute block of the window. Each block counts only its own devices, so
+# ones heard early can't hide an outage that starts later. Two low blocks in
+# a row fail: one is chance at night (~1% at 8 expected).
+# Ceilings: one floor for all hours (if that false-rolls-back, compare with
+# the same hour of the previous day); an outage in the last block alone is
+# missed, and the drift alerts are what catch it after the window.
 RATE_FLOOR = 0.25
-MIN_BASELINE = 0.05  # msgs/s; below this there's nothing to compare against
+MIN_BASELINE = 15 / 900  # under 15 devices in 15 min: nothing to compare against
 
 
-def rate_ok(baseline, now):
-    return baseline < MIN_BASELINE or now >= RATE_FLOOR * baseline
+def blocks_ok(baseline, rates):
+    if baseline < MIN_BASELINE:
+        return True
+    low = [r < RATE_FLOOR * baseline for r in rates]
+    return not any(a and b for a, b in zip(low, low[1:]))
 
 
 def main(argv):
@@ -115,14 +113,12 @@ def main(argv):
         dropped = counts_dropped(open(before).read(), open(after).read())
         if dropped:
             raise SystemExit("counts dropped: " + ", ".join(dropped))
-    elif cmd == "counter":  # metrics text on stdin
-        (name,) = args
-        print(counter(sys.stdin.read(), name))
-    elif cmd == "rate-ok":  # exit 1 if the rate fell below the floor
-        baseline, now = map(float, args)
-        if not rate_ok(baseline, now):
-            raise SystemExit(f"uplinks at {now:.3f}/s, under {RATE_FLOOR:.0%} "
-                             f"of the {baseline:.3f}/s baseline")
+    elif cmd == "blocks-ok":  # baseline, then each block's rate; exit 1 on failure
+        baseline, *rates = map(float, args)
+        if not blocks_ok(baseline, rates):
+            per15 = ", ".join(f"{r * 900:.1f}" for r in rates)
+            raise SystemExit(f"two blocks in a row under {RATE_FLOOR:.0%} of the baseline: "
+                             f"{baseline * 900:.1f} devices per 15 min before, blocks at {per15}")
     else:
         raise SystemExit(f"unknown command {cmd!r}")
 

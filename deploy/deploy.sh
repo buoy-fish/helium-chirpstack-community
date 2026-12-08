@@ -44,12 +44,11 @@ old=$(python3 "$BOX" current-image docker-compose.yml helium)
 echo "$old" > "$run/image.pre"
 check_http || die "the console fails its checks before the deploy; fix that first"
 counts > "$run/counts-before.txt"; cat "$run/counts-before.txt"
-# Baseline uplink rate over 2 minutes; the window compares against it.
-m0=$(broker_received) || die "no broker_messages_received from the mosquitto exporter"
-sleep 120
-m1=$(broker_received) || die "mosquitto exporter stopped answering"
-rate "$m0" "$m1" 120 > "$run/baseline-rate"
-echo "baseline $(cat "$run/baseline-rate") msgs/s"
+# Baseline: devices heard from in the 15 minutes before; the window compares
+# against it.
+n=$(seen_since $(( $(date +%s) - 900 ))) || die "can't read device.last_seen_at"
+rate 0 "$n" 900 > "$run/baseline-rate"
+echo "baseline: $n devices heard from in the last 15 min"
 [ -f "$TEXTFILE" ] && cp -a "$TEXTFILE" "$run/textfile.pre"
 
 T dump

@@ -32,7 +32,7 @@ trap on_exit EXIT
 
 T "window ${WINDOW}s"
 end=$(( $(date +%s) + WINDOW ))
-m0=$(broker_received); m0_at=$(date +%s)
+checked=$(date +%s); blocks=()
 while [ "$(date +%s)" -lt "$end" ]; do
   sleep 60
   # The same container, still running: a crash loop restarts it.
@@ -42,12 +42,13 @@ while [ "$(date +%s)" -lt "$end" ]; do
   python3 "$BOX" counts-dropped "$run/counts-before.txt" "$run/counts-now.txt" || fail "a table shrank (purge?)"
   n=$(purge_lines "$since"); [ "$n" = 0 ] || fail "$n purge lines in the console log"
   now=$(date +%s)
-  if [ $(( now - m0_at )) -ge 300 ]; then
-    m1=$(broker_received) || fail "mosquitto exporter stopped answering"
-    if python3 -c "import sys; sys.exit(float(sys.argv[1]) < float(sys.argv[2]))" "$m1" "$m0"; then
-      python3 "$BOX" rate-ok "$baseline" "$(rate "$m0" "$m1" $(( now - m0_at )))" || fail "uplinks dropped"
-    fi  # else the broker restarted: start a new 5-minute block
-    m0=$m1; m0_at=$now
+  # Every 5 minutes: devices heard from in that block alone.
+  if [ $(( now - checked )) -ge 300 ]; then
+    n=$(seen_since "$checked") || fail "can't read device.last_seen_at"
+    blocks+=("$(rate 0 "$n" $(( now - checked )))")
+    echo "uplinks: $n devices in the last $(( now - checked ))s"
+    python3 "$BOX" blocks-ok "$baseline" "${blocks[@]}" || fail "uplinks dropped"
+    checked=$now
   fi
   echo "ok +$(( now - end + WINDOW ))s"
 done

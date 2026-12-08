@@ -2,6 +2,7 @@
 # Sourced by deploy/*.sh. Runs as root on the console box, from a checkout of
 # this repo at the commit being deployed (the SSM document makes it).
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+# shellcheck disable=SC2034  # used by the scripts that source this file
 BOX="$SRC/deploy/box.py"
 TEXTFILE_DIR=/var/lib/node_exporter/textfile_collector
 TEXTFILE=$TEXTFILE_DIR/hcc_console.prom
@@ -36,10 +37,10 @@ check_http(){
   return 1
 }
 
-# PUBLISH messages into the box's broker (bridges' uplinks among them; not
-# keepalives), from the mosquitto exporter. A console deploy doesn't touch that
-# path, so this is a sanity check, not the main one.
-broker_received(){ curl -sf -m5 http://127.0.0.1:9101/metrics | python3 "$BOX" counter broker_publish_messages_received; }
+# Devices ChirpStack heard from since epoch $1: every uplink sets
+# device.last_seen_at. (Not the broker exporter: it logs in as a user the
+# broker's ACL doesn't know, so it has reported nothing since June.)
+seen_since(){ q <<<"select count(*) from device where last_seen_at > to_timestamp($1)"; }
 rate(){ python3 -c "import sys; print((float(sys.argv[2]) - float(sys.argv[1])) / float(sys.argv[3]))" "$@"; }
 
 wait_started(){  # SINCE: the console logged a clean start after it
