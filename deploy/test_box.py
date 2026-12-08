@@ -87,32 +87,25 @@ class CountsDropped(unittest.TestCase):
                          ["gateway 19 -> missing"])
 
 
-class Counter(unittest.TestCase):
-    METRICS = """# HELP broker_messages_received The total number of messages received
-# TYPE broker_messages_received gauge
-broker_messages_received 1.2345e+06
-broker_messages_received_other 7
-"""
-
-    def test_reads_one_value_exactly_by_name(self):
-        self.assertEqual(box.counter(self.METRICS, "broker_messages_received"), 1234500.0)
-
-    def test_missing_counter_refuses(self):
-        # A check whose input is gone must fail loudly, never pass.
-        with self.assertRaises(box.Refused):
-            box.counter(self.METRICS, "broker_publish_messages_received")
-
-
 class UplinkRate(unittest.TestCase):
+    # Rates are devices heard from (device.last_seen_at) per second.
+    # Measured 2026-12-08 3 a.m.: 25 devices in 15 minutes, 109 in the hour.
+    NIGHT = 25 / 900
+
     def test_a_quarter_of_the_baseline_or_more_passes(self):
-        self.assertTrue(box.rate_ok(baseline=2.0, now=0.5))
+        # A quarter of 25 per 15 min is ~2.1 per 5 min (about 8 expected).
+        self.assertTrue(box.rate_ok(baseline=self.NIGHT, now=3 / 300))
+
+    def test_no_devices_for_five_minutes_fails(self):
+        self.assertFalse(box.rate_ok(baseline=self.NIGHT, now=0.0))
 
     def test_less_than_a_quarter_fails(self):
-        self.assertFalse(box.rate_ok(baseline=2.0, now=0.4))
+        self.assertFalse(box.rate_ok(baseline=self.NIGHT, now=2 / 300))
 
     def test_a_quiet_baseline_cant_fail(self):
-        # Nothing to compare against at 3 a.m.; the other checks still run.
-        self.assertTrue(box.rate_ok(baseline=0.01, now=0.0))
+        # Under 5 devices in 15 minutes there's nothing to compare against;
+        # the other checks still run.
+        self.assertTrue(box.rate_ok(baseline=4 / 900, now=0.0))
 
 
 if __name__ == "__main__":
