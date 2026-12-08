@@ -12,8 +12,9 @@
 #   - the GitHub Actions OIDC identity provider;
 #   - SSM document buoy-hcc-console-deploy, from ssm-document.yaml next to this file;
 #   - role hcc-console-deploy, assumable only by this repo's `production`
-#     environment, allowed only to send that document to the console box and
-#     read the result. No EC2 or IAM rights: it can't stop or start the box.
+#     environment, allowed only to send that document to the console box, read
+#     the result, and read the document (the job checks it matches the repo).
+#     No EC2 or IAM rights: it can't stop or start the box.
 # Then prints the role ARN for the repo's production environment variable
 # AWS_DEPLOY_ROLE_ARN.
 set -euo pipefail
@@ -64,6 +65,7 @@ policy=$(cat <<JSON
  {"Effect":"Allow","Action":"ssm:SendCommand","Resource":[
    "arn:aws:ssm:$region:$account:document/$doc",
    "arn:aws:ec2:$region:$account:instance/$instance"]},
+ {"Effect":"Allow","Action":"ssm:GetDocument","Resource":"arn:aws:ssm:$region:$account:document/$doc"},
  {"Effect":"Allow","Action":["ssm:GetCommandInvocation","ssm:ListCommandInvocations"],"Resource":"*"}]}
 JSON
 )
