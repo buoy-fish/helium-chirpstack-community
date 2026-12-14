@@ -162,8 +162,11 @@ jobs:
             echo '```'
             echo "JPA runs \`ddl-auto=update\` on boot and ChirpStack migrates its own schema on a version change."
             echo
+            # Upstream writes these subjects: plain text, in a fence they can't close.
             echo "### Upstream commits"
-            git -C "$src" log --format='- %h %s' "$OLD..$NEW" | head -100
+            echo '```text'
+            git -C "$src" log --format='%h %s' "$OLD..$NEW" | head -100 | tr -d '`'
+            echo '```'
           } > "$RUNNER_TEMP/body.md"
 
           git config user.name "github-actions[bot]"

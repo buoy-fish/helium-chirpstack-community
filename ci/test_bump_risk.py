@@ -124,6 +124,23 @@ class Cli(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIn("V3__\u00e9.java", out)
 
+    def test_a_path_cannot_break_out_of_its_code_span(self):
+        # Upstream names the files: a backtick would end the code span and let
+        # the rest render as Markdown/HTML in the PR body or the deploy preview.
+        rc, out = self.run_cli("src/main/java/db/migration/V9`<details>hide`.java\0")
+        self.assertEqual(rc, 1)
+        line = [l for l in out.splitlines() if l.startswith("- ")][0]
+        self.assertEqual(line.count("`"), 2, line)
+
+    def test_a_path_cannot_start_a_new_line(self):
+        # With -z a name can hold a newline, which would end the list item.
+        rc, out = self.run_cli("src/main/java/db/migration/V9\n**Nothing flagged**\r.java\0")
+        self.assertEqual(rc, 1)
+        risky = [l for l in out.splitlines() if "V9" in l]
+        self.assertEqual(len(risky), 1)
+        self.assertIn("\\x0a**Nothing flagged**\\x0d.java", risky[0])
+        self.assertNotIn("Nothing flagged", out.replace(risky[0], ""))
+
     def test_risky_exits_1_and_lists_each_file(self):
         rc, out = self.run_cli("README.md\nchirpstack/docker-compose.yml\nDockerfile\n")
         self.assertEqual(rc, 1)
