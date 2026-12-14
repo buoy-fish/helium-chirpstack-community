@@ -28,6 +28,7 @@ permissions:
   contents: write
   pull-requests: write
   actions: write # to dispatch checks.yml on the bump branch
+  statuses: write # to show the Patch checks result on the bump PR
 
 concurrency:
   group: upstream-bump
@@ -191,11 +192,14 @@ jobs:
             gh pr close "$old_pr" --comment "Superseded by #$pr. The branch stays."
           done
 
-  # Waits for the Patch checks run on the bump commit, then merges. Runs no
-  # upstream code itself: that happens in checks.yml, without write tokens.
-  automerge:
+  # A PR opened with GITHUB_TOKEN starts no pull_request run, and the run
+  # dispatched above is not linked to the PR, so the PR would show no checks.
+  # Mirror its result onto the commit as a status, which the PR does show.
+  # Runs no upstream code itself: that happens in checks.yml, without write
+  # tokens.
+  patch-checks:
     needs: bump
-    if: needs.bump.outputs.clean == '1' && needs.bump.outputs.pr != ''
+    if: needs.bump.outputs.pr != ''
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -204,8 +208,15 @@ jobs:
       PR: ${{ needs.bump.outputs.pr }}
       SHA: ${{ needs.bump.outputs.sha }}
     steps:
-      - name: Wait for Patch checks
+      # Own timeout under the job's, so the step after it still runs.
+      - name: Wait for Patch checks, show the result on the PR
+        timeout-minutes: 40
         run: |
+          status() {
+            gh api -X POST "repos/$GH_REPO/statuses/$SHA" -f context="Patch checks (bump)" \
+              -f state="$1" -f description="$2" ${3:+-f target_url="$3"} > /dev/null
+          }
+          status pending "waiting for the dispatched run"
           id=
           for _ in $(seq 30); do
             id=$(gh run list --workflow checks.yml --event workflow_dispatch --commit "$SHA" \
@@ -213,10 +224,48 @@ jobs:
             [ -n "$id" ] && break
             sleep 10
           done
-          [ -n "$id" ] || { echo "::error::no Patch checks run for $SHA"; exit 1; }
-          gh run watch "$id" --exit-status --interval 30 > /dev/null \
-            || { echo "::error::Patch checks failed on #$PR; left open for a person"; exit 1; }
+          if [ -z "$id" ]; then
+            status error "no Patch checks run started"; touch "$RUNNER_TEMP/posted"
+            echo "::error::no Patch checks run for $SHA"; exit 1
+          fi
+          url="$GITHUB_SERVER_URL/$GH_REPO/actions/runs/$id"
+          status pending "running" "$url"
+          # Poll, not gh run watch: watch exits non-zero on a single API error,
+          # which would read as a failed run. A failed poll is retried here.
+          st='' concl=''
+          until [ "$st" = completed ]; do
+            sleep 30
+            read -r st concl < <(gh run view "$id" --json status,conclusion \
+              --jq '.status + " " + .conclusion') || true
+          done
+          if [ "$concl" = success ]; then
+            status success "passed" "$url"; touch "$RUNNER_TEMP/posted"
+          else
+            status failure "$concl" "$url"; touch "$RUNNER_TEMP/posted"
+            echo "::error::Patch checks $concl on #$PR; left open for a person"; exit 1
+          fi
 
+      # Cancelled, timed out or broken before a result was posted: don't
+      # leave the PR saying "pending" for good.
+      - name: Show an unfinished wait as an error
+        if: cancelled() || failure()
+        run: |
+          [ -e "$RUNNER_TEMP/posted" ] && exit 0
+          gh api -X POST "repos/$GH_REPO/statuses/$SHA" -f context="Patch checks (bump)" \
+            -f state=error -f description="watch stopped before a result; see the Upstream bump run" \
+            -f target_url="$GITHUB_SERVER_URL/$GH_REPO/actions/runs/$GITHUB_RUN_ID" > /dev/null
+
+  automerge:
+    needs: [bump, patch-checks]
+    if: needs.bump.outputs.clean == '1' && needs.bump.outputs.pr != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      PR: ${{ needs.bump.outputs.pr }}
+      SHA: ${{ needs.bump.outputs.sha }}
+    steps:
       # --match-head-commit: merge only the commit the checks passed on.
       # A merge made with GITHUB_TOKEN starts no push workflow, so start the
       # publish run (checks.yml on packaging) by hand.
