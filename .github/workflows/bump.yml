@@ -1,15 +1,27 @@
 name: Upstream bump
 
-# Once a month: move UPSTREAM to disk91's HEAD, re-cut patches/ against it, and
-# open a PR. Patch checks then decide. If a patch no longer applies, the PR is
-# still opened (red) so the drift is loud, not silent.
+# Whenever disk91 has moved and then been quiet for QUIET_HOURS: move UPSTREAM
+# to disk91's HEAD, re-cut patches/ against it, and open a PR. Patch checks
+# then decide. If a patch no longer applies, the PR is still opened (red) so
+# the drift is loud, not silent.
+#
+# A clean bump merges itself once Patch checks pass: every patch applies and
+# ci/bump_risk.py finds nothing a person must read (no migration, JPA,
+# ChirpStack version or settings file). Anything else waits as an open PR.
+# Merging deploys nothing: it publishes an image, and Deploy console stays
+# started by hand. The repo-sync monitor pages (UpstreamBumpOverdue) when
+# upstream has been ahead of the pin for longer than bump_within_days.
+#
+# Why quiet hours: disk91 pushes in bursts and fixes them minutes later
+# (2026-12-13: "upgrade chirpstack version", then "fix wrong version" 25
+# minutes on). A bump mid-burst would pin the broken one.
 on:
   schedule:
-    - cron: "17 14 1 * *" # 1st of the month, 7:17 am America/Mazatlan
+    - cron: "41 */3 * * *" # every 3 hours
   workflow_dispatch:
     inputs:
       ref:
-        description: "upstream commit to pin (default: disk91 HEAD)"
+        description: "upstream commit to pin (default: disk91 HEAD, now, without waiting for quiet hours)"
         required: false
 
 permissions:
@@ -21,44 +33,95 @@ concurrency:
   group: upstream-bump
   cancel-in-progress: false
 
+env:
+  QUIET_HOURS: 24
+
 jobs:
   bump:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      pr: ${{ steps.pr.outputs.pr }}
+      sha: ${{ steps.pr.outputs.sha }}
+      clean: ${{ steps.bump.outputs.clean }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: packaging
 
-      - name: Move the pin and re-cut the patches
-        id: bump
+      - name: Pick the upstream commit
+        id: pick
         env:
+          GH_TOKEN: ${{ github.token }}
           REF: ${{ inputs.ref }}
+          EVENT: ${{ github.event_name }}
         run: |
           . ./UPSTREAM
-          echo "old=$UPSTREAM_REF" >> "$GITHUB_OUTPUT"
-          rc=0; ci/bump.sh ${REF:+"$REF"} || rc=$?
+          if [ -n "$REF" ]; then
+            [[ $REF =~ ^[0-9a-f]{40}$ ]] || { echo "::error::ref must be a full commit SHA"; exit 1; }
+            echo "new=$REF" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          read -r new date < <(gh api "repos/$UPSTREAM_REPO/commits/HEAD" --jq '.sha + " " + .commit.committer.date')
+          if [ "$new" = "$UPSTREAM_REF" ]; then
+            echo "already at ${new:0:7}"; echo "skip=1" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          age=$(( $(date +%s) - $(date -d "$date" +%s) ))
+          if [ "$EVENT" = schedule ] && [ "$age" -lt $(( QUIET_HOURS * 3600 )) ]; then
+            echo "upstream ${new:0:7} is $(( age / 3600 ))h old; waiting for ${QUIET_HOURS}h of quiet"
+            echo "skip=1" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          echo "new=$new" >> "$GITHUB_OUTPUT"
+
+      - name: Skip if this commit already has a PR
+        id: open
+        if: steps.pick.outputs.skip != '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEW: ${{ steps.pick.outputs.new }}
+        run: |
+          branch="bump/upstream-${NEW:0:7}"
+          echo "branch=$branch" >> "$GITHUB_OUTPUT"
+          if [ -n "$(gh pr list --head "$branch" --state open --json number -q '.[].number')" ]; then
+            echo "PR for $branch already open"; echo "skip=1" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Move the pin and re-cut the patches
+        id: bump
+        if: steps.pick.outputs.skip != '1' && steps.open.outputs.skip != '1'
+        env:
+          NEW: ${{ steps.pick.outputs.new }}
+        run: |
+          . ./UPSTREAM
+          old=$UPSTREAM_REF
+          echo "old=$old" >> "$GITHUB_OUTPUT"
+          rc=0; ci/bump.sh "$NEW" || rc=$?
           case $rc in
-            0) echo "applies=yes" >> "$GITHUB_OUTPUT" ;;
+            0) applies=yes ;;
             2) echo "skip=1" >> "$GITHUB_OUTPUT"; exit 0 ;;
-            3) echo "applies=no" >> "$GITHUB_OUTPUT" ;;
+            3) applies=no ;;
             *) exit "$rc" ;;
           esac
+          echo "applies=$applies" >> "$GITHUB_OUTPUT"
           . ./UPSTREAM
           echo "new=$UPSTREAM_REF" >> "$GITHUB_OUTPUT"
+          # 0 = clean, 1 = needs a person; anything else (git failed) stops here.
+          rc=0
+          git -C build/src diff --name-only --no-renames "$old" "$UPSTREAM_REF" \
+            | ci/bump_risk.py > "$RUNNER_TEMP/risk.md" || rc=$?
+          case $rc in 0|1) ;; *) exit "$rc" ;; esac
+          if [ "$applies" = yes ] && [ "$rc" = 0 ]; then echo "clean=1" >> "$GITHUB_OUTPUT"; fi
 
       - name: Open the bump PR
-        if: steps.bump.outputs.skip != '1'
+        id: pr
+        if: steps.bump.outcome == 'success' && steps.bump.outputs.skip != '1'
         env:
           GH_TOKEN: ${{ github.token }}
           OLD: ${{ steps.bump.outputs.old }}
           NEW: ${{ steps.bump.outputs.new }}
           APPLIES: ${{ steps.bump.outputs.applies }}
+          CLEAN: ${{ steps.bump.outputs.clean }}
+          BRANCH: ${{ steps.open.outputs.branch }}
         run: |
-          branch="bump/upstream-${NEW:0:7}"
-          if [ -n "$(gh pr list --head "$branch" --state open --json number -q '.[].number')" ]; then
-            echo "PR for $branch already open"; exit 0
-          fi
           src=build/src
           {
             echo "Moves the disk91 pin \`${OLD:0:7}\` → \`${NEW:0:7}\`."
@@ -70,6 +133,15 @@ jobs:
               echo "> A patch no longer applies. Locally: \`ci/apply.sh\`, resolve in \`build/src\`, \`git am --continue\`, then \`ci/refresh.sh\` and push to this branch."
             fi
             echo
+            echo "### Merging"
+            echo
+            if [ "$CLEAN" = 1 ]; then
+              echo "**Clean: merges itself when Patch checks pass.** Nothing below needs a person (\`ci/bump_risk.py\`). Merging publishes an image; deploying stays by hand (Deploy console)."
+            else
+              echo "**Needs a person.** Read what's listed, then merge when Patch checks pass. Deploying stays by hand (Deploy console)."
+            fi
+            echo
+            cat "$RUNNER_TEMP/risk.md"
             echo "### Touches prod data (rehearse on the box before deploying)"
             echo '```'
             git -C "$src" diff --stat=100 "$OLD" "$NEW" -- src/main/java/db/migration src/main/java/eu/heliumiot/console/jpa | tail -20
@@ -83,10 +155,56 @@ jobs:
 
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git switch -c "$branch"
+          git switch -c "$BRANCH"
           git add UPSTREAM patches
           git commit -q -m "Bump disk91 upstream to ${NEW:0:7}"
-          git push -q -f origin "$branch"
-          gh pr create --base packaging --head "$branch" \
-            --title "Bump disk91 upstream to ${NEW:0:7}" --body-file "$RUNNER_TEMP/body.md"
-          gh workflow run checks.yml --ref "$branch"
+          git push -q -f origin "$BRANCH"
+          url=$(gh pr create --base packaging --head "$BRANCH" \
+            --title "Bump disk91 upstream to ${NEW:0:7}" --body-file "$RUNNER_TEMP/body.md")
+          pr=${url##*/}
+          echo "pr=$pr" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          gh workflow run checks.yml --ref "$BRANCH"
+
+          # The new PR carries everything an older open bump does. Close those;
+          # their branches stay, so a fix pushed to one can be picked up.
+          gh pr list --state open --json number,headRefName \
+            --jq ".[] | select(.headRefName | startswith(\"bump/upstream-\")) | select(.headRefName != \"$BRANCH\") | .number" |
+          while read -r old_pr; do
+            gh pr close "$old_pr" --comment "Superseded by #$pr. The branch stays."
+          done
+
+  # Waits for the Patch checks run on the bump commit, then merges. Runs no
+  # upstream code itself: that happens in checks.yml, without write tokens.
+  automerge:
+    needs: bump
+    if: needs.bump.outputs.clean == '1' && needs.bump.outputs.pr != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      PR: ${{ needs.bump.outputs.pr }}
+      SHA: ${{ needs.bump.outputs.sha }}
+    steps:
+      - name: Wait for Patch checks
+        run: |
+          id=
+          for _ in $(seq 30); do
+            id=$(gh run list --workflow checks.yml --event workflow_dispatch --commit "$SHA" \
+              --json databaseId --jq '.[0].databaseId // empty')
+            [ -n "$id" ] && break
+            sleep 10
+          done
+          [ -n "$id" ] || { echo "::error::no Patch checks run for $SHA"; exit 1; }
+          gh run watch "$id" --exit-status --interval 30 > /dev/null \
+            || { echo "::error::Patch checks failed on #$PR; left open for a person"; exit 1; }
+
+      # --match-head-commit: merge only the commit the checks passed on.
+      # A merge made with GITHUB_TOKEN starts no push workflow, so start the
+      # publish run (checks.yml on packaging) by hand.
+      - name: Merge, then publish
+        run: |
+          gh pr merge "$PR" --squash --delete-branch --match-head-commit "$SHA"
+          gh workflow run checks.yml --ref packaging
+          echo "Merged #$PR; publish started. Deploy console stays by hand." >> "$GITHUB_STEP_SUMMARY"

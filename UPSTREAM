@@ -1,5 +1,5 @@
 # The upstream commit our patches/ apply to. Sourced by ci/*.sh, read by the
-# repo-sync monitor (pinned_ref). Moved by .github/workflows/bump.yml (monthly)
+# repo-sync monitor (pinned_ref). Moved by .github/workflows/bump.yml (once upstream is quiet for 24h)
 # or by hand with ci/bump.sh.
 # Changing UPSTREAM_REPO? Change `upstream` for this repo in
 # buoy-fish/monitoring scripts/repos.json too.
