@@ -5,6 +5,13 @@ name: Deploy console
 # (ADR-0024 in buoy-services). Started by hand; the production environment waits for a
 # person's approval. The box is reached only through SSM, as a role that may
 # run one document on one instance.
+#
+# Before the approval, `preview` writes what the deploy ships to the run's
+# summary (deploy/preview.sh): our commits, disk91's commits, and what
+# ci/bump_risk.py flags. Clean upstream bumps merge themselves, so the approver
+# is the first person to see that code: read it before approving. After a
+# deploy passes its window, `record` moves the deployed-console tag to it,
+# which the next preview starts from.
 on:
   workflow_dispatch:
     inputs:
@@ -22,10 +29,14 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  deploy:
+  preview:
     runs-on: ubuntu-latest
-    environment: production
-    timeout-minutes: 100
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read # gh run list: the last deploy that passed
+    outputs:
+      sha: ${{ steps.pick.outputs.sha }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -45,6 +56,36 @@ jobs:
             || { echo "::error::no published image for $sha (did its publish job pass?)"; exit 1; }
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
           echo "Deploying \`$sha\`" >> "$GITHUB_STEP_SUMMARY"
+
+      # The deployed commit: the deployed-console tag, or, before the first
+      # recorded deploy, the packaging head of the last deploy run that passed.
+      # A failed preview says so and doesn't block the deploy.
+      - name: What this deploy ships
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SHA: ${{ steps.pick.outputs.sha }}
+        run: |
+          git fetch -q origin tag deployed-console 2>/dev/null || true
+          deployed=$(git rev-parse -q --verify "refs/tags/deployed-console^{commit}" || true)
+          if [ -z "$deployed" ]; then
+            deployed=$(gh run list --workflow deploy.yml --status success -L 1 --json headSha --jq '.[0].headSha // empty' || true)
+            git cat-file -e "$deployed^{commit}" 2>/dev/null || deployed=
+          fi
+          deploy/preview.sh "$deployed" "$SHA" >> "$GITHUB_STEP_SUMMARY" \
+            || echo "**The preview failed** (this step's log says why). Read what ships yourself before approving." >> "$GITHUB_STEP_SUMMARY"
+
+  deploy:
+    needs: preview
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: packaging
+          fetch-depth: 0
+          persist-credentials: false
 
       - uses: aws-actions/configure-aws-credentials@v4
         with:
@@ -68,7 +109,7 @@ jobs:
       # the runner never gives up on a command that's still running.
       - name: Deploy and watch
         id: deploy
-        run: deploy/ssm-run.sh deploy "${{ steps.pick.outputs.sha }}" "$GITHUB_RUN_ID" 5500
+        run: deploy/ssm-run.sh deploy "${{ needs.preview.outputs.sha }}" "$GITHUB_RUN_ID" 5500
 
       - name: Summary
         if: always() && steps.deploy.outcome != 'skipped'
@@ -80,3 +121,21 @@ jobs:
           else
             echo "Failed. The step's output says where, and whether the box rolled back (ROLLED BACK / ROLLBACK FAILED)." >> "$GITHUB_STEP_SUMMARY"
           fi
+
+  # Its own job, so the deploy job's token stays read-only.
+  record:
+    needs: [preview, deploy]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SHA: ${{ needs.preview.outputs.sha }}
+    steps:
+      - name: Move deployed-console to the deployed commit
+        run: |
+          ref=repos/${{ github.repository }}/git/refs
+          gh api -X PATCH "$ref/tags/deployed-console" -f sha="$SHA" -F force=true >/dev/null 2>&1 \
+            || gh api -X POST "$ref" -f ref=refs/tags/deployed-console -f sha="$SHA" >/dev/null
+          echo "deployed-console → \`$SHA\`" >> "$GITHUB_STEP_SUMMARY"
