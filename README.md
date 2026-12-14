@@ -16,14 +16,25 @@ holds no copy of upstream's source.
 
 ## How an upgrade flows
 
-1. On the 1st of each month, **Upstream bump** (`.github/workflows/bump.yml`)
-   moves `UPSTREAM` to disk91's HEAD. It re-cuts `patches/` against the new
-   base and opens a PR. The PR body lists upstream's commits and anything that
-   touches prod data (migrations, JPA entities, image versions).
+1. Every 3 hours, **Upstream bump** (`.github/workflows/bump.yml`) looks at
+   disk91's HEAD. Once it has moved and then been quiet for 24 hours (disk91
+   pushes in bursts and fixes them minutes later), it moves `UPSTREAM` there,
+   re-cuts `patches/` against the new base and opens a PR. The PR body lists
+   upstream's commits, anything that touches prod data (migrations, JPA
+   entities, image versions) and what `ci/bump_risk.py` says needs a person.
+   A newer bump PR closes an older open one, unless a person has pushed to
+   it. Closing a bump PR yourself says no to that upstream commit: no new PR
+   comes until upstream moves again. To hold the pin back from scheduled bumps
+   altogether, set `UPSTREAM_HOLD` in `UPSTREAM` to the reason.
 2. **Patch checks** run on that PR. Red means stop.
-3. A human merges these bump PRs until the pipeline has proven itself.
+3. A **clean** bump merges itself once Patch checks pass on its commit: every
+   patch applies and `ci/bump_risk.py` lists nothing (no migration or SQL,
+   JPA, `build.gradle`, ChirpStack version or settings file). Anything else waits for a person.
+   Upstream's sample `chirpstack/configuration/` shows as a note only: the
+   deploy never touches the box's own `/helium/configuration`.
 4. A merge to `packaging` runs the same checks, then pushes the tested image
-   (see Deploying).
+   (see Deploying). A bot merge starts that run by dispatch, since a
+   `GITHUB_TOKEN` merge starts no push workflow.
 5. **Deploy console** (`.github/workflows/deploy.yml`, buoy-services ADR-0024)
    rolls it out: started by hand, approved by a person in the `production`
    environment.

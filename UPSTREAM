@@ -1,7 +1,11 @@
 # The upstream commit our patches/ apply to. Sourced by ci/*.sh, read by the
-# repo-sync monitor (pinned_ref). Moved by .github/workflows/bump.yml (monthly)
+# repo-sync monitor (pinned_ref). Moved by .github/workflows/bump.yml (once upstream is quiet for 24h)
 # or by hand with ci/bump.sh.
 # Changing UPSTREAM_REPO? Change `upstream` for this repo in
 # buoy-fish/monitoring scripts/repos.json too.
 UPSTREAM_REPO=disk91/helium-chirpstack-community
 UPSTREAM_REF=85d37a6b1d4570cf8f41513323ca2750b6db7f6d
+# Non-empty = scheduled bumps leave the pin where it is (say why, e.g.
+# "HEAD 1a2b3c4 breaks the shim, see #30"). A dispatch still bumps.
+# UpstreamBumpOverdue still pages once the window passes.
+UPSTREAM_HOLD=
