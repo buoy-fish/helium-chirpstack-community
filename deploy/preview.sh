@@ -15,6 +15,9 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 deployed=$1 target=$2
 upstream() { git -C "$root" show "$1:UPSTREAM" 2>/dev/null | sed -n "s/^$2=//p"; }
+# Commit subjects and author names are not ours to trust (a compromised
+# upstream writes them): show them as plain text, in a fence they can't close.
+fence() { echo '```text'; tr -d '`'; echo '```'; }
 
 echo "### What this deploy ships"
 echo
@@ -30,7 +33,7 @@ if git -C "$root" merge-base --is-ancestor "$target" "$deployed"; then
   echo "> [!WARNING]"
   echo "> Goes **back** from \`${deployed:0:7}\` to \`${target:0:7}\`. These come off:"
   echo
-  git -C "$root" log --format='- %h %s (%an)' "$target..$deployed"
+  git -C "$root" log --format='%h %s (%an)' "$target..$deployed" | fence
   exit 0
 fi
 
@@ -38,7 +41,7 @@ echo "Deployed \`${deployed:0:7}\` → \`${target:0:7}\`. A commit by github-act
 echo
 echo "#### Our commits on packaging"
 echo
-git -C "$root" log --format='- %h %s (%an)' "$deployed..$target"
+git -C "$root" log --format='%h %s (%an)' "$deployed..$target" | fence
 echo
 
 repo=$(upstream "$target" UPSTREAM_REPO)
@@ -58,8 +61,7 @@ trap 'rm -f "$cmp"' EXIT
 gh api "repos/$repo/compare/$old...$new" > "$cmp"
 echo "#### Upstream \`$repo\` \`${old:0:7}\` → \`${new:0:7}\` ([compare]($url))"
 echo
-jq -r '.commits[] | "- \(.sha[:7]) \(.commit.message | split("\n")[0])"' "$cmp"
-echo
+# The verdict first, so nothing in upstream's text can push it out of view.
 rc=0
 risk=$(jq -j '.files[].filename + "\u0000"' "$cmp" | "$root/ci/bump_risk.py") || rc=$?
 case $rc in
@@ -67,3 +69,5 @@ case $rc in
   1) echo "$risk" ;;
   *) echo "\`ci/bump_risk.py\` failed (exit $rc): read the compare link."; exit "$rc" ;;
 esac
+echo
+jq -r '.commits[] | "\(.sha[:7]) \(.commit.message | split("\n")[0])"' "$cmp" | fence

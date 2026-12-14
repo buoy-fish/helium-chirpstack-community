@@ -92,7 +92,9 @@ def main():
         if items:
             print(f"**{title}**\n")
             for path, reason in items:
-                print(f"- `{path}`: {reason}")
+                # Upstream names the files: no backtick may end the code span.
+                shown = path.replace("`", "'")
+                print(f"- `{shown}`: {reason}")
             print()
     return 1 if risky else 0
 
