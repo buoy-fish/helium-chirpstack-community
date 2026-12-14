@@ -40,6 +40,9 @@ jobs:
   bump:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      # This repo is a fork: pin gh to it, never to disk91's parent.
+      GH_REPO: ${{ github.repository }}
     outputs:
       pr: ${{ steps.pr.outputs.pr }}
       sha: ${{ steps.pr.outputs.sha }}
