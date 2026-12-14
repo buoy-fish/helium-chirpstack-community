@@ -34,7 +34,6 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
-      actions: read # gh run list: the last deploy that passed
     outputs:
       sha: ${{ steps.pick.outputs.sha }}
     steps:
@@ -57,21 +56,16 @@ jobs:
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
           echo "Deploying \`$sha\`" >> "$GITHUB_STEP_SUMMARY"
 
-      # The deployed commit: the deployed-console tag, or, before the first
-      # recorded deploy, the packaging head of the last deploy run that passed.
-      # A failed preview says so and doesn't block the deploy.
+      # The deployed commit is the deployed-console tag (record moves it;
+      # seeded by hand at 6cff186, the 12-08 deploy). A failed preview says
+      # so and doesn't block the deploy.
       - name: What this deploy ships
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
           SHA: ${{ steps.pick.outputs.sha }}
         run: |
           git fetch -q origin tag deployed-console 2>/dev/null || true
           deployed=$(git rev-parse -q --verify "refs/tags/deployed-console^{commit}" || true)
-          if [ -z "$deployed" ]; then
-            deployed=$(gh run list --workflow deploy.yml --status success -L 1 --json headSha --jq '.[0].headSha // empty' || true)
-            git cat-file -e "$deployed^{commit}" 2>/dev/null || deployed=
-          fi
           deploy/preview.sh "$deployed" "$SHA" >> "$GITHUB_STEP_SUMMARY" \
             || echo "**The preview failed** (this step's log says why). Read what ships yourself before approving." >> "$GITHUB_STEP_SUMMARY"
 

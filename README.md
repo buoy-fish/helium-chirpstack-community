@@ -42,7 +42,8 @@ holds no copy of upstream's source.
    deployed one, disk91's commits, and what `ci/bump_risk.py` flags. A clean
    bump merged itself, so **the approver is the first person to read that
    upstream code**. After the 15-minute window passes, `record` moves the
-   `deployed-console` tag to the deployed commit.
+   `deployed-console` tag to the deployed commit (seeded by hand at `6cff186`,
+   the 12-08 deploy; a rollback outside `deploy.yml` doesn't move it).
 
 Run a bump by hand with `ci/bump.sh [sha]`, or dispatch the workflow with a `ref`.
 
