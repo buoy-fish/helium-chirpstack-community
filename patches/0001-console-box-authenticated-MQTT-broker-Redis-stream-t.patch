@@ -884,7 +884,7 @@ index ff4e1a5..64bbe0f 100644
  autosave_interval 120
  persistence true
 diff --git a/chirpstack/docker-compose.yml b/chirpstack/docker-compose.yml
-index ec48836..2680af7 100644
+index 0f367f7..440773b 100644
 --- a/chirpstack/docker-compose.yml
 +++ b/chirpstack/docker-compose.yml
 @@ -213,9 +213,14 @@ services:
