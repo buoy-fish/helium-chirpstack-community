@@ -84,6 +84,13 @@ def classify(paths):
     return _first([p for p in paths if p not in noted and not _match(p, EXCLUDE)], RULES)
 
 
+def _shown(path):
+    """Upstream names the files: no backtick may end the code span, and no
+    control character (a newline under -z) may end the list item."""
+    out = "".join(f"\\x{ord(c):02x}" if ord(c) < 0x20 or ord(c) == 0x7f else c for c in path)
+    return out.replace("`", "'")
+
+
 def main():
     data = sys.stdin.read()
     paths = [p.strip() for p in data.split("\0" if "\0" in data else "\n") if p.strip()]
@@ -92,9 +99,7 @@ def main():
         if items:
             print(f"**{title}**\n")
             for path, reason in items:
-                # Upstream names the files: no backtick may end the code span.
-                shown = path.replace("`", "'")
-                print(f"- `{shown}`: {reason}")
+                print(f"- `{_shown(path)}`: {reason}")
             print()
     return 1 if risky else 0
 
