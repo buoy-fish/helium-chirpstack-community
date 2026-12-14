@@ -34,6 +34,18 @@ class Classify(unittest.TestCase):
             "src/main/java/eu/heliumiot/console/jpa/db/HeliumDevice.java",
         ])
 
+    def test_sql_migrations_and_framework_versions_are_risky(self):
+        # Flyway's default classpath:db/migration loads SQL from resources too;
+        # a Spring Boot or Hibernate bump in build.gradle can change ddl-auto.
+        paths = [
+            "src/main/resources/db/migration/V2_0_23__drop_column.sql",
+            "scripts/fix.sql",
+            "build.gradle",
+            "settings.gradle.kts",
+            "src/main/resources/application.yml",
+        ]
+        self.assertEqual(self.risky(*paths), paths)
+
     def test_chirpstack_versions_are_risky(self):
         # 2026-12-13: upstream moved chirpstack 4.18.0 -> 4.19.2 in its compose
         # files, a sign the console now expects the newer ChirpStack.
@@ -104,6 +116,13 @@ class Cli(unittest.TestCase):
         rc, out = self.run_cli("chirpstack/configuration/chirpstack/chirpstack.toml\n")
         self.assertEqual(rc, 0)
         self.assertIn("chirpstack/configuration/chirpstack/chirpstack.toml", out)
+
+    def test_reads_nul_separated_paths_with_any_characters(self):
+        # git diff -z: names arrive unquoted, so a non-ASCII migration still
+        # matches (without -z, git prints "src/main/...\\303\\251.java").
+        rc, out = self.run_cli("README.md\0src/main/java/db/migration/V3__\u00e9.java\0")
+        self.assertEqual(rc, 1)
+        self.assertIn("V3__\u00e9.java", out)
 
     def test_risky_exits_1_and_lists_each_file(self):
         rc, out = self.run_cli("README.md\nchirpstack/docker-compose.yml\nDockerfile\n")

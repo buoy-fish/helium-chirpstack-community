@@ -22,11 +22,14 @@ holds no copy of upstream's source.
    re-cuts `patches/` against the new base and opens a PR. The PR body lists
    upstream's commits, anything that touches prod data (migrations, JPA
    entities, image versions) and what `ci/bump_risk.py` says needs a person.
-   A newer bump PR closes an older open one.
+   A newer bump PR closes an older open one, unless a person has pushed to
+   it. Closing a bump PR yourself says no to that upstream commit: no new PR
+   comes until upstream moves again. To hold the pin back from scheduled bumps
+   altogether, set `UPSTREAM_HOLD` in `UPSTREAM` to the reason.
 2. **Patch checks** run on that PR. Red means stop.
 3. A **clean** bump merges itself once Patch checks pass on its commit: every
-   patch applies and `ci/bump_risk.py` lists nothing (no migration, JPA,
-   ChirpStack version or settings file). Anything else waits for a person.
+   patch applies and `ci/bump_risk.py` lists nothing (no migration or SQL,
+   JPA, `build.gradle`, ChirpStack version or settings file). Anything else waits for a person.
    Upstream's sample `chirpstack/configuration/` shows as a note only: the
    deploy never touches the box's own `/helium/configuration`.
 4. A merge to `packaging` runs the same checks, then pushes the tested image

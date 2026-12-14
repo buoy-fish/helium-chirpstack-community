@@ -60,6 +60,9 @@ jobs:
           EVENT: ${{ github.event_name }}
         run: |
           . ./UPSTREAM
+          if [ "$EVENT" = schedule ] && [ -n "${UPSTREAM_HOLD:-}" ]; then
+            echo "held at ${UPSTREAM_REF:0:7}: $UPSTREAM_HOLD"; echo "skip=1" >> "$GITHUB_OUTPUT"; exit 0
+          fi
           if [ -n "$REF" ]; then
             [[ $REF =~ ^[0-9a-f]{40}$ ]] || { echo "::error::ref must be a full commit SHA"; exit 1; }
             echo "new=$REF" >> "$GITHUB_OUTPUT"; exit 0
@@ -75,7 +78,9 @@ jobs:
           fi
           echo "new=$new" >> "$GITHUB_OUTPUT"
 
-      - name: Skip if this commit already has a PR
+      # Any PR, closed or merged too: a person who closed a bump PR said no to
+      # that upstream commit. The next upstream commit gets a new one.
+      - name: Skip if this commit already had a PR
         id: open
         if: steps.pick.outputs.skip != '1'
         env:
@@ -84,8 +89,8 @@ jobs:
         run: |
           branch="bump/upstream-${NEW:0:7}"
           echo "branch=$branch" >> "$GITHUB_OUTPUT"
-          if [ -n "$(gh pr list --head "$branch" --state open --json number -q '.[].number')" ]; then
-            echo "PR for $branch already open"; echo "skip=1" >> "$GITHUB_OUTPUT"
+          if [ -n "$(gh pr list --head "$branch" --state all --json number -q '.[].number')" ]; then
+            echo "$branch already had a PR"; echo "skip=1" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Move the pin and re-cut the patches
@@ -107,10 +112,12 @@ jobs:
           echo "applies=$applies" >> "$GITHUB_OUTPUT"
           . ./UPSTREAM
           echo "new=$UPSTREAM_REF" >> "$GITHUB_OUTPUT"
-          # 0 = clean, 1 = needs a person; anything else (git failed) stops here.
-          rc=0
-          git -C build/src diff --name-only --no-renames "$old" "$UPSTREAM_REF" \
-            | ci/bump_risk.py > "$RUNNER_TEMP/risk.md" || rc=$?
+          # No pipe: the default shell has no pipefail, so a failed diff piped
+          # into bump_risk.py would read as "nothing changed" (clean). Here a
+          # git failure stops the step. -z: unquoted names (see bump_risk.py).
+          git -C build/src diff -z --name-only --no-renames "$old" "$UPSTREAM_REF" > "$RUNNER_TEMP/changed"
+          # 0 = clean, 1 = needs a person; anything else stops here.
+          rc=0; ci/bump_risk.py < "$RUNNER_TEMP/changed" > "$RUNNER_TEMP/risk.md" || rc=$?
           case $rc in 0|1) ;; *) exit "$rc" ;; esac
           if [ "$applies" = yes ] && [ "$rc" = 0 ]; then echo "clean=1" >> "$GITHUB_OUTPUT"; fi
 
@@ -169,10 +176,11 @@ jobs:
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           gh workflow run checks.yml --ref "$BRANCH"
 
-          # The new PR carries everything an older open bump does. Close those;
-          # their branches stay, so a fix pushed to one can be picked up.
-          gh pr list --state open --json number,headRefName \
-            --jq ".[] | select(.headRefName | startswith(\"bump/upstream-\")) | select(.headRefName != \"$BRANCH\") | .number" |
+          # The new PR carries every upstream commit an older open bump does.
+          # Close an older one only while it holds just the bot's own commit:
+          # one a person has pushed a fix to stays open for them.
+          gh pr list --state open --json number,headRefName,commits \
+            --jq ".[] | select(.headRefName | startswith(\"bump/upstream-\")) | select(.headRefName != \"$BRANCH\") | select(.commits | length == 1) | .number" |
           while read -r old_pr; do
             gh pr close "$old_pr" --comment "Superseded by #$pr. The branch stays."
           done
@@ -208,6 +216,8 @@ jobs:
       # publish run (checks.yml on packaging) by hand.
       - name: Merge, then publish
         run: |
-          gh pr merge "$PR" --squash --delete-branch --match-head-commit "$SHA"
+          # -R, not GH_REPO alone: with -R gh skips local-branch cleanup, which
+          # would fail here (no checkout) after the merge, before publishing.
+          gh pr merge "$PR" -R "$GH_REPO" --squash --delete-branch --match-head-commit "$SHA"
           gh workflow run checks.yml --ref packaging
           echo "Merged #$PR; publish started. Deploy console stays by hand." >> "$GITHUB_STEP_SUMMARY"

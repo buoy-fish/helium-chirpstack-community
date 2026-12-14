@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Decide whether an upstream bump may merge itself.
 
-Reads the upstream files a bump changes (one path per line on stdin, as from
-`git diff --name-only --no-renames OLD NEW`) and prints, as Markdown for the PR
+Reads the upstream files a bump changes (NUL-separated on stdin, as from
+`git diff -z --name-only --no-renames OLD NEW`; one per line also works) and prints, as Markdown for the PR
 body, each one a person must read before it lands on packaging, with why, then
 notes that don't block. Exit 0 = clean (bump.yml merges it once Patch checks
 pass), 1 = needs review.
@@ -20,7 +20,8 @@ catch that class. Upgrade path: add the glob here, with a test.
 Globs use fnmatch, where `*` spans `/`, as the repo-sync monitor's
 settings_watch does. Exclusions win.
 
-Usage: git -C build/src diff --name-only --no-renames OLD NEW | ci/bump_risk.py
+Usage: git -C build/src diff -z --name-only --no-renames OLD NEW | ci/bump_risk.py
+(-z: without it git quotes a non-ASCII name, and no glob matches the quote.)
 Stdlib only.
 """
 import fnmatch
@@ -43,15 +44,17 @@ EXCLUDE = [
 SETTINGS = "settings file: config the box mounts or the image is built from (the INCIDENT-2026-06-30 class)"
 
 RULES = [
-    (["src/main/java/db/migration/*"],
-     "database migration: runs against prod data on boot"),
+    (["src/main/java/db/migration/*", "src/main/resources/db/migration/*", "*.sql"],
+     "database migration or SQL: runs against prod data"),
     (["src/main/java/eu/heliumiot/console/jpa/*"],
      "JPA entity or repository: ddl-auto=update changes the schema on boot"),
+    (["build.gradle*", "settings.gradle*", "*/build.gradle*"],
+     "dependency versions: a Spring Boot, Hibernate or Flyway bump can change what runs on boot"),
     (["chirpstack/*compose*"],
      "ChirpStack versions upstream runs with: the console may now expect a newer ChirpStack (which migrates its schema on a version change)"),
     (["*Dockerfile*", "*compose*.yml", "*compose*.yaml", "*entrypoint*",
       "*.conf", "*.toml", "*.env", ".env*", "*/.env*", "config/*", "*/config/*",
-      "*.service", "*.properties"],
+      "*.service", "*.properties", "src/main/resources/*.yml", "src/main/resources/*.yaml"],
      SETTINGS),
 ]
 
@@ -82,7 +85,8 @@ def classify(paths):
 
 
 def main():
-    paths = [line.strip() for line in sys.stdin if line.strip()]
+    data = sys.stdin.read()
+    paths = [p.strip() for p in data.split("\0" if "\0" in data else "\n") if p.strip()]
     risky, noted = classify(paths), notes(paths)
     for title, items in (("Needs review", risky), ("Notes (don't block)", noted)):
         if items:
