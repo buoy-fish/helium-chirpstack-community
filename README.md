@@ -26,7 +26,9 @@ holds no copy of upstream's source.
    it. Closing a bump PR yourself says no to that upstream commit: no new PR
    comes until upstream moves again. To hold the pin back from scheduled bumps
    altogether, set `UPSTREAM_HOLD` in `UPSTREAM` to the reason.
-2. **Patch checks** run on that PR. Red means stop.
+2. **Patch checks** run on that PR. Red means stop. The bot's PR shows them as
+   the **Patch checks (bump)** status (a PR the bot opens starts no PR checks
+   of its own, so the bump workflow posts the dispatched run's result).
 3. A **clean** bump merges itself once Patch checks pass on its commit: every
    patch applies and `ci/bump_risk.py` lists nothing (no migration or SQL,
    JPA, `build.gradle`, ChirpStack version or settings file). Anything else waits for a person.
