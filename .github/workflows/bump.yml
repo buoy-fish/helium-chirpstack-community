@@ -89,7 +89,10 @@ jobs:
         run: |
           branch="bump/upstream-${NEW:0:7}"
           echo "branch=$branch" >> "$GITHUB_OUTPUT"
-          if [ -n "$(gh pr list --head "$branch" --state all --json number -q '.[].number')" ]; then
+          # Only the bot's own, same-repo PRs count: --head matches a fork's
+          # branch of the same name, which anyone could open to block a bump.
+          if [ -n "$(gh pr list --head "$branch" --state all --author app/github-actions \
+                --json number,isCrossRepository -q '.[] | select(.isCrossRepository | not) | .number')" ]; then
             echo "$branch already had a PR"; echo "skip=1" >> "$GITHUB_OUTPUT"
           fi
 
@@ -179,8 +182,8 @@ jobs:
           # The new PR carries every upstream commit an older open bump does.
           # Close an older one only while it holds just the bot's own commit:
           # one a person has pushed a fix to stays open for them.
-          gh pr list --state open --json number,headRefName,commits \
-            --jq ".[] | select(.headRefName | startswith(\"bump/upstream-\")) | select(.headRefName != \"$BRANCH\") | select(.commits | length == 1) | .number" |
+          gh pr list --state open --author app/github-actions --json number,headRefName,commits,isCrossRepository \
+            --jq ".[] | select(.isCrossRepository | not) | select(.headRefName | startswith(\"bump/upstream-\")) | select(.headRefName != \"$BRANCH\") | select(.commits | length == 1) | .number" |
           while read -r old_pr; do
             gh pr close "$old_pr" --comment "Superseded by #$pr. The branch stays."
           done
