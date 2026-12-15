@@ -20,6 +20,7 @@ echo "== deploy scripts (ADR-0024): decisions + shellcheck"
 docker run --rm -v "$root":/w:ro python:3.8-slim python3 /w/deploy/test_box.py
 docker run --rm -v "$root":/w:ro -w /w koalaman/shellcheck:stable -x -S warning deploy/*.sh
 "$root/deploy/test_ssm_document.sh"
+"$root/deploy/test_snapshot.sh"
 
 echo "== bump risk: which upstream changes keep a bump from merging itself"
 docker run --rm -v "$root":/w:ro python:3.12-slim python3 /w/ci/test_bump_risk.py

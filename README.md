@@ -54,13 +54,23 @@ Run a bump by hand with `ci/bump.sh [sha]`, or dispatch the workflow with a `ref
 **The deploy job** (`deploy/`, ADR-0024). The workflow reaches the box only
 through SSM, as a role that may run one document (`deploy/ssm-document.yaml`)
 on one instance. The document fetches this repo at a commit on `packaging` and
-runs, as root on the box:
+runs, as root on the box. Before sending it, the job snapshots the box's disk
+(`deploy/snapshot.sh`: EBS, off the box, the newest 5 kept; no snapshot, no
+deploy).
 
 - `deploy/deploy.sh`: builds the front on the box from the running front's
   values, checks the console, counts the devices heard from in the last 15
-  minutes (the uplink baseline), dumps the database,
-  then changes only the `helium` image line and `/helium/front`, and restarts
-  only the console. A failure after the swap rolls back by itself.
+  minutes (the uplink baseline), dumps the database, **rehearses** on a copy
+  of that dump, then changes only the `helium` image line and `/helium/front`,
+  and restarts only the console. A failure after the swap rolls back by itself.
+- `deploy/rehearse.sh` (every deploy, before the swap): restores the dump into
+  a throwaway Postgres and boots the new console on it, with copies of Redis
+  and Mosquitto, on a docker network with no way out (no internet, no box
+  services), no Helium keypair and `helium.grpc.enable=false`. Fails, leaving
+  the box as it was, if the console doesn't start, doesn't answer, restarts,
+  logs a purge or shrinks a table on the copy. The run dir keeps
+  `rehearsal/schema.diff`: what the boot did to the schema. It can't see a
+  problem that needs ChirpStack or Helium answering.
 - `deploy/watch.sh` (deploy.sh hands off to it): 15 minutes of checks. The same container is still up,
   status 200 and the Access shim's 403, no table shrank, no purge lines, and
   devices heard from (`device.last_seen_at`): each 5-minute block counted on
@@ -76,7 +86,8 @@ pre-deploy files). After a deploy the box reports
 `buoy_deployed_info{deploy="hcc-console",sha}` through node_exporter (monitoring alerts with `DeployBehindBranch`). `deploy/box.py` holds
 the decisions, tested by `deploy/test_box.py` in `ci/run.sh`. One-time AWS setup
 (Tier 2, CloudShell): `deploy/aws-setup.sh`; re-run it after changing the SSM
-document.
+document or the box's disks. Restoring a snapshot (a new volume from it) is a
+person's call.
 
 The manual steps below are what the job automates; use them only when the job
 can't run.
