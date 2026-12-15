@@ -122,10 +122,12 @@ jobs:
           else
             echo "Failed. The step's output says where (a failed rehearsal changed nothing on the box), and whether the box rolled back (ROLLED BACK / ROLLBACK FAILED)." >> "$GITHUB_STEP_SUMMARY"
           fi
-          # Taken before the deploy, copied off the box in the background.
-          state=$(aws ec2 describe-snapshots --snapshot-ids "$SNAP" --query 'Snapshots[0].[State,Progress]' --output text)
+          # Taken before the deploy, copied off the box in the background. A
+          # failed snapshot is flagged, not failed: the deploy's own result
+          # decides whether record moves the deployed-console tag.
+          state=$(aws ec2 describe-snapshots --snapshot-ids "$SNAP" --query 'Snapshots[0].[State,Progress]' --output text) || state=unknown
           echo "Disk snapshot before the deploy: \`$SNAP\` ($state)." >> "$GITHUB_STEP_SUMMARY"
-          if [ "${state%%[[:space:]]*}" = error ]; then echo "::error::snapshot $SNAP failed"; exit 1; fi
+          if [ "${state%%[[:space:]]*}" = error ]; then echo "::error::snapshot $SNAP failed: the deploy has no off-box restore point"; fi
 
   # Its own job, so the deploy job's token stays read-only.
   record:

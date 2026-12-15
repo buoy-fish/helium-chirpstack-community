@@ -42,7 +42,8 @@ id=hcc-rehearse-$$
 pw=$(head -c 18 /dev/urandom | base64 | tr -d '/+=')
 cleanup(){
   docker logs "$id-console" > "$out/console.log" 2>&1 || true
-  docker rm -f "$id-console" "$id-pg" "$id-redis" "$id-mqtt" >/dev/null 2>&1 || true
+  # -v: the Redis and Mosquitto images declare volumes; don't leave them.
+  docker rm -fv "$id-console" "$id-pg" "$id-redis" "$id-mqtt" >/dev/null 2>&1 || true
   docker network rm "$id" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
@@ -50,15 +51,21 @@ trap cleanup EXIT
 docker network create --internal "$id" >/dev/null
 # The config names the database host helium-postgres-1 and the others by their
 # compose names: the aliases make those resolve to the copies, and only them.
+# The copy lives in tmpfs, which counts against --memory. Ceiling: the copy must
+# fit in 1g (30 MB on 2026-12-15); past that the rehearsal fails (closed),
+# so raise both.
 docker run -d --name "$id-pg" --network "$id" --network-alias helium-postgres-1 --network-alias postgres \
-  --memory 1g --tmpfs /var/lib/postgresql/data:size=2g -e POSTGRES_PASSWORD="$pw" "$pg_image" >/dev/null
+  --memory 2g --tmpfs /var/lib/postgresql/data:size=1g -e POSTGRES_PASSWORD="$pw" "$pg_image" >/dev/null
 docker run -d --name "$id-redis" --network "$id" --network-alias redis --memory 256m "$redis_image" >/dev/null
 docker run -d --name "$id-mqtt" --network "$id" --network-alias mosquitto --memory 128m \
   "$mqtt_image" mosquitto -c /mosquitto-no-auth.conf >/dev/null
 
 psql(){ docker exec -i "$id-pg" psql -U postgres -At -v ON_ERROR_STOP=1 "$@"; }
-for _ in $(seq 60); do psql -c 'select 1' >/dev/null 2>&1 && break; sleep 1; done
-psql -c 'select 1' >/dev/null 2>&1 || fail "the copy's Postgres didn't start"
+# Over TCP: the entrypoint's first-boot server answers on the socket only,
+# then restarts; the final server is the one that listens on 127.0.0.1.
+ready(){ docker exec "$id-pg" pg_isready -q -h 127.0.0.1 -U postgres; }
+for _ in $(seq 60); do ready && break; sleep 1; done
+ready || fail "the copy's Postgres didn't start"
 # Same owner as prod, so a schema change prod's role can't make fails here
 # too. --no-acl: grants name roles only prod has (claude_ro); owners stay.
 psql -c "create role chirpstack login password '$pw'" >/dev/null
