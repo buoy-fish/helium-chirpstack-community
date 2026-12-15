@@ -15,16 +15,7 @@ dc(){ docker compose "$@" 2> >(grep -v 'attribute `version`' >&2); }
 q(){ dc exec -T postgres psql -U postgres -d chirpstack -At -v ON_ERROR_STOP=1; }  # SQL on stdin
 
 # Rows a purge would remove. Read before and during the window: none may drop.
-counts(){ q <<'SQL'
-select 'tenant', count(*)::text from tenant
-union all select 'application', count(*)::text from application
-union all select 'device', count(*)::text from device
-union all select 'device_profile', count(*)::text from device_profile
-union all select 'gateway', count(*)::text from gateway
-union all select 'api_key', count(*)::text from api_key
-union all select 'user', count(*)::text from "user";
-SQL
-}
+counts(){ q < "$SRC/deploy/counts.sql"; }  # rehearse.sh reads the same file
 
 # The console answers: status 200, and the Access shim rejects a missing JWT
 # with 403 (a 404 or 500 means the shim is gone or broken).
@@ -46,7 +37,9 @@ rate(){ python3 -c "import sys; print((float(sys.argv[2]) - float(sys.argv[1])) 
 
 wait_started(){  # SINCE: the console logged a clean start after it
   for _ in $(seq 1 120); do
-    dc logs --no-log-prefix --since "$1" helium | grep -q "Started ConsoleApplication" && return 0
+    # Not a pipe: under pipefail, grep -q quitting early can SIGPIPE the
+    # logs and read as "not started" (SC2337).
+    grep -q "Started ConsoleApplication" < <(dc logs --no-log-prefix --since "$1" helium) && return 0
     sleep 5
   done
   return 1

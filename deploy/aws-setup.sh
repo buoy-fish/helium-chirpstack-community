@@ -13,8 +13,10 @@
 #   - SSM document buoy-hcc-console-deploy, from ssm-document.yaml next to this file;
 #   - role hcc-console-deploy, assumable only by this repo's `production`
 #     environment, allowed only to send that document to the console box, read
-#     the result, and read the document (the job checks it matches the repo).
-#     No EC2 or IAM rights: it can't stop or start the box.
+#     the result, and read the document (the job checks it matches the repo);
+#     and snapshot the box's one disk, deleting only the snapshots it made
+#     (deploy/snapshot.sh). No other EC2 or IAM rights: it can't stop or start
+#     the box, or touch any other volume or snapshot.
 # Then prints the role ARN for the repo's production environment variable
 # AWS_DEPLOY_ROLE_ARN.
 set -euo pipefail
@@ -78,4 +80,24 @@ else
   echo "created role $role"
 fi
 aws iam put-role-policy --role-name "$role" --policy-name send-deploy-document --policy-document "$policy"
+
+# The box's one disk, looked up now: a new or second volume needs this re-run.
+volume=$(aws ec2 describe-volumes --region "$region" --filters "Name=attachment.instance-id,Values=$instance" \
+  --query 'Volumes[].VolumeId' --output text)
+[ "$(wc -w <<<"$volume")" -eq 1 ] || { echo "expected one volume on $instance, found: $volume" >&2; exit 1; }
+purpose=hcc-console-predeploy  # the tag deploy/snapshot.sh sets
+snapshots=$(cat <<JSON
+{"Version":"2012-10-17","Statement":[
+ {"Effect":"Allow","Action":["ec2:DescribeVolumes","ec2:DescribeSnapshots"],"Resource":"*"},
+ {"Effect":"Allow","Action":"ec2:CreateSnapshot","Resource":"arn:aws:ec2:$region:$account:volume/$volume"},
+ {"Effect":"Allow","Action":"ec2:CreateSnapshot","Resource":"arn:aws:ec2:$region::snapshot/*",
+  "Condition":{"StringEquals":{"aws:RequestTag/buoy-purpose":"$purpose"}}},
+ {"Effect":"Allow","Action":"ec2:CreateTags","Resource":"arn:aws:ec2:$region::snapshot/*",
+  "Condition":{"StringEquals":{"ec2:CreateAction":"CreateSnapshot"}}},
+ {"Effect":"Allow","Action":"ec2:DeleteSnapshot","Resource":"arn:aws:ec2:$region::snapshot/*",
+  "Condition":{"StringEquals":{"aws:ResourceTag/buoy-purpose":"$purpose"}}}]}
+JSON
+)
+aws iam put-role-policy --role-name "$role" --policy-name snapshot-box-disk --policy-document "$snapshots"
+echo "snapshots: $volume"
 echo "AWS_DEPLOY_ROLE_ARN=arn:aws:iam::$account:role/$role"

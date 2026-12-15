@@ -4,7 +4,8 @@
 #
 # It changes only the helium service's image line in /helium/docker-compose.yml
 # and /helium/front; every other box file is kept. Everything before the swap
-# only reads, so a failure there leaves the box as it was. A failure after the
+# only reads (the rehearsal runs on a copy, see rehearse.sh), so a failure
+# there leaves the box as it was. A failure after the
 # swap runs rollback.sh before exiting. Once the console is up it execs
 # watch.sh (the 15-minute window). The uplink path (bridges, mosquitto,
 # ChirpStack) isn't restarted. It keeps the last 3 runs' dirs (dumps included).
@@ -57,6 +58,16 @@ T dump
 dc exec -T postgres pg_dump -U postgres -Fc chirpstack > "$run/chirpstack.dump"
 chmod 600 "$run/chirpstack.dump"
 [ -s "$run/chirpstack.dump" ] || die "empty dump"
+
+T rehearse
+# The new console on a copy of that dump, cut off from everything, with the
+# box's own Postgres, Redis and Mosquitto images (rehearse.sh).
+pg_image=$(python3 "$BOX" current-image docker-compose.yml postgres)
+redis_image=$(python3 "$BOX" current-image docker-compose.yml redis)
+mqtt_image=$(python3 "$BOX" current-image docker-compose.yml mosquitto)
+PG_IMAGE=$pg_image REDIS_IMAGE=$redis_image MQTT_IMAGE=$mqtt_image \
+  "$SRC/deploy/rehearse.sh" "$image" "$run/chirpstack.dump" "$run/rehearsal" \
+  || die "the rehearsal on a copy of the database failed; nothing on the box changed (details: $run/rehearsal)"
 
 T swap
 cp -a docker-compose.yml "$run/docker-compose.yml.pre"
