@@ -24,15 +24,16 @@ an existing method; read those in the bump diff.
 
 ## Known gaps
 
-- **Built, not deployed.** A merge to `packaging` pushes the tested image to
-  ghcr (README, Deploying). The box still runs its own build from the old fork
-  checkout (`buoy/mqtt-auth-and-expose` @ `02e9865`), so prod isn't tied to
-  this pin until a cutover. The cutover is a rehearsed human step.
-- **This pin is a big engine jump.** Prod runs ChirpStack **4.11.0**, rest-api
-  4.14.1 and gateway-bridge 4.0.11 (verified 2026-12-04; containers up about
-  7 months, the console 5). This upstream pins **4.18.0** throughout, with
-  gateway-bridge 4.1.1. The console's JPA `ddl-auto=update` and new purge jobs run on boot.
-  None of that is exercised here. The rehearsal must cover it.
+- **ChirpStack is outside the deploy.** The deploy job (README, Deploying)
+  changes only the console's image and front. The box's ChirpStack, rest-api
+  and gateway-bridge versions are set by hand in `/helium/docker-compose.yml`,
+  whatever upstream's compose pins. On 2026-12-15 the box went from ChirpStack
+  4.18.0 to 4.20.2, and rest-api 4.18.0 to 4.20.2, pinned by digest. The
+  gateway-bridge stayed at 4.1.1. That upgrade was rehearsed first on an
+  isolated copy of the database, as was its rollback: restore the defaults of
+  `tenant.dev_addr_prefixes` ('{}') and `gateway.downlink_priority` (10), then
+  run 4.18.0. A bump that moves upstream's ChirpStack is flagged
+  (`ci/bump_risk.py`), but the box doesn't follow it on its own.
 - **Box config is checked statically, not booted.** Nothing starts ChirpStack
   or mosquitto with this config yet.
 - **Upstream's `as923-1c` bridge has no config dir.** It's allow-listed in
