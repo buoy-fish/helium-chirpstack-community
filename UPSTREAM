@@ -4,7 +4,7 @@
 # Changing UPSTREAM_REPO? Change `upstream` for this repo in
 # buoy-fish/monitoring scripts/repos.json too.
 UPSTREAM_REPO=disk91/helium-chirpstack-community
-UPSTREAM_REF=85d37a6b1d4570cf8f41513323ca2750b6db7f6d
+UPSTREAM_REF=06c22966086de4d8df37f71afda404c3ca542fa9
 # Non-empty = scheduled bumps leave the pin where it is (say why, e.g.
 # "HEAD 1a2b3c4 breaks the shim, see #30"). A dispatch still bumps.
 # UpstreamBumpOverdue still pages once the window passes.
